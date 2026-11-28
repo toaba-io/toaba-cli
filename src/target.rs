@@ -467,8 +467,8 @@ mod tests {
 
         use super::*;
 
-        const ENVIRONMENTS: &str = "/storage/v1/apps/app_a/environments";
-        const BUCKETS: &str = "/storage/v1/apps/app_a/environments/branches/buckets";
+        const ENVIRONMENTS: &str = "/v1/storage/apps/app_a/environments";
+        const BUCKETS: &str = "/v1/storage/apps/app_a/environments/branches/buckets";
 
         async fn target(server: &MockServer) -> Target {
             Target {

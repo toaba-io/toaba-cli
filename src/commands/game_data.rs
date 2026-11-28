@@ -389,7 +389,7 @@ mod tests {
     use super::*;
     use crate::config;
 
-    const KEYS: &str = "/iam/v1/apps/app_a/publishable_keys";
+    const KEYS: &str = "/v1/iam/apps/app_a/publishable_keys";
     const CODE: &str = "/v1/game_code/apps/app_a/bookmarks/production/code";
 
     fn put(root: &Path, files: &[(&str, &str)]) {

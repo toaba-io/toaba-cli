@@ -1,7 +1,7 @@
 //! Your logins, one per org, keyed by the org's id since org names aren't unique, and the app
 //! commands use. `config.toml` holds them; `credentials.toml`, readable only by its owner, holds the
-//! logins' tokens. Both live in `$XDG_CONFIG_HOME/toaba`, or `~/.config/toaba`, as glab's and gh's
-//! do, and in `%APPDATA%\toaba` on Windows.
+//! logins' tokens. Both live in `$XDG_CONFIG_HOME/toaba`, or `~/.config/toaba`, and in
+//! `%APPDATA%\toaba` on Windows.
 
 use std::collections::BTreeMap;
 use std::fs;
@@ -305,7 +305,7 @@ mod tests {
 
     fn login(org_name: &str) -> Login {
         Login {
-            api_url: "https://api.toaba.io".into(),
+            api_url: "https://manage.toaba.io".into(),
             org_name: org_name.into(),
             email: "dev@toaba.io".into(),
             apps: BTreeMap::new(),

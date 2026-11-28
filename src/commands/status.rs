@@ -1,6 +1,5 @@
-//! `toaba status`: what commands act on, and each of your logins with whether it still works, as
-//! glab's `auth status` checks each host, printed on stdout like every command's results. With
-//! TOABA_TOKEN, only that token. It exits with 1 when you aren't logged in or a login has ended;
+//! `toaba status`: what commands act on, and each of your logins with whether it still works,
+//! printed on stdout like every command's results. With TOABA_TOKEN, only that token. It exits with 1 when you aren't logged in or a login has ended;
 //! with `-o json` it still prints the state then.
 
 use std::collections::BTreeSet;

@@ -1,6 +1,6 @@
-//! `toaba logout`, as glab's `auth logout`, which only forgets the token. This one also ends the
-//! login on Toaba, so a forgotten login doesn't stay active. If Toaba can't be reached, it still
-//! forgets the login and warns, since getting the token off the machine matters most.
+//! `toaba logout`: forgets the token and ends the login on Toaba, so a forgotten login doesn't stay
+//! active. If Toaba can't be reached, it still forgets the login and warns, since getting the token
+//! off the machine matters most.
 
 use anyhow::bail;
 use console::style;

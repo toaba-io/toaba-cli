@@ -14,14 +14,14 @@ use super::{Client, Page};
 impl Client {
     /// The environments of the app's assets, by name.
     pub async fn environments(&self, app_id: &str) -> anyhow::Result<Vec<Environment>> {
-        self.get(&format!("/storage/v1/apps/{app_id}/environments"))
+        self.get(&format!("/v1/storage/apps/{app_id}/environments"))
             .await
     }
 
     /// The environment's buckets, by name.
     pub async fn buckets(&self, app_id: &str, environment_id: &str) -> anyhow::Result<Vec<Bucket>> {
         self.get(&format!(
-            "/storage/v1/apps/{app_id}/environments/{environment_id}/buckets"
+            "/v1/storage/apps/{app_id}/environments/{environment_id}/buckets"
         ))
         .await
     }
@@ -34,7 +34,7 @@ impl Client {
         name: &str,
     ) -> anyhow::Result<Environment> {
         self.post(
-            &format!("/storage/v1/apps/{app_id}/environments?environment_id={environment_id}"),
+            &format!("/v1/storage/apps/{app_id}/environments?environment_id={environment_id}"),
             &serde_json::json!({ "name": name }),
         )
         .await
@@ -60,7 +60,7 @@ impl Client {
         }
         self.post(
             &format!(
-                "/storage/v1/apps/{app_id}/environments/{environment_id}/buckets?bucket_id={bucket_id}"
+                "/v1/storage/apps/{app_id}/environments/{environment_id}/buckets?bucket_id={bucket_id}"
             ),
             &NewBucket {
                 name: bucket_id,
@@ -76,7 +76,7 @@ impl Client {
         BucketApi {
             client: self,
             path: format!(
-                "/storage/v1/apps/{app_id}/environments/{environment_id}/buckets/{bucket_id}"
+                "/v1/storage/apps/{app_id}/environments/{environment_id}/buckets/{bucket_id}"
             ),
         }
     }
@@ -554,7 +554,7 @@ mod tests {
     #[tokio::test]
     async fn entries_come_from_every_page_of_the_flat_listing() {
         let server = MockServer::start().await;
-        let entries = "/storage/v1/apps/app_a/environments/staging/buckets/assets/entries";
+        let entries = "/v1/storage/apps/app_a/environments/staging/buckets/assets/entries";
         let entry = |id: &str, path: &str| {
             json!({ "id": id, "path": path, "revision": 1, "current_version": {
                 "sha256": "00", "size_bytes": 1, "content_type": "text/plain"
@@ -603,7 +603,7 @@ mod tests {
         open["max_file_size_bytes"] = json!(null);
         open["allowed_content_types"] = json!(null);
         Mock::given(method("GET"))
-            .and(path("/storage/v1/apps/app_a/environments/staging/buckets"))
+            .and(path("/v1/storage/apps/app_a/environments/staging/buckets"))
             .respond_with(ResponseTemplate::new(200).set_body_json(json!({
                 "data": [limited, open, bucket("older")],
             })))
@@ -649,7 +649,7 @@ mod tests {
         let server = MockServer::start().await;
         Mock::given(method("GET"))
             .and(path(
-                "/storage/v1/apps/app_a/environments/staging/buckets/assets/releases",
+                "/v1/storage/apps/app_a/environments/staging/buckets/assets/releases",
             ))
             .and(query_param("page_size", "2"))
             .respond_with(ResponseTemplate::new(200).set_body_json(json!({
@@ -683,7 +683,7 @@ mod tests {
         let server = MockServer::start().await;
         Mock::given(method("POST"))
             .and(path(
-                "/storage/v1/apps/app_a/environments/staging/buckets/assets/releases",
+                "/v1/storage/apps/app_a/environments/staging/buckets/assets/releases",
             ))
             .and(header_exists("idempotency-key"))
             .and(body_json(json!({ "name": "v2", "notes": null })))
@@ -730,7 +730,7 @@ mod tests {
         let server = MockServer::start().await;
         Mock::given(method("POST"))
             .and(path(
-                "/storage/v1/apps/app_a/environments/staging/buckets/assets/releases/r9/promote",
+                "/v1/storage/apps/app_a/environments/staging/buckets/assets/releases/r9/promote",
             ))
             .and(header_exists("idempotency-key"))
             .and(body_json(json!({
@@ -785,7 +785,7 @@ mod tests {
         let file = |path: &str, size_bytes: u64, content_type: &str| json!({ "path": path, "size_bytes": size_bytes, "content_type": content_type });
         Mock::given(method("POST"))
             .and(path(
-                "/storage/v1/apps/app_a/environments/staging/buckets/assets/releases/r9/promote",
+                "/v1/storage/apps/app_a/environments/staging/buckets/assets/releases/r9/promote",
             ))
             .respond_with(ResponseTemplate::new(400).set_body_json(json!({
                 "error": "outside_bucket_limits",
@@ -822,7 +822,7 @@ mod tests {
     #[tokio::test]
     async fn a_bucket_is_deleted_with_its_contents_at_the_revision_read() {
         let server = MockServer::start().await;
-        let bucket = "/storage/v1/apps/app_a/environments/branches/buckets/pr-1";
+        let bucket = "/v1/storage/apps/app_a/environments/branches/buckets/pr-1";
         Mock::given(method("DELETE"))
             .and(path(bucket))
             .and(query_param("force", "true"))
@@ -858,7 +858,7 @@ mod tests {
                 "entry_count": 0, "size_bytes": 0, "promoted_from": null,
                 "create_time": "2026-11-10T10:00:00Z", "tags": [] })
         };
-        let releases = "/storage/v1/apps/app_a/environments/staging/buckets/assets/releases";
+        let releases = "/v1/storage/apps/app_a/environments/staging/buckets/assets/releases";
         Mock::given(method("GET"))
             .and(path(releases))
             .and(query_param_is_missing("page_token"))

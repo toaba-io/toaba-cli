@@ -1,5 +1,5 @@
-//! The token a command calls the API with, found as glab's `token_source.go` finds it:
-//! `TOABA_TOKEN` as it is, for CI, or a login's, renewed when under 5 minutes are left.
+//! The token a command calls the API with: `TOABA_TOKEN` as it is, for CI, or a login's, renewed
+//! when under 5 minutes are left.
 
 use anyhow::Context;
 use chrono::{TimeDelta, Utc};

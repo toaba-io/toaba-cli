@@ -1,5 +1,5 @@
-//! How commands print their results: text for people, or JSON for scripts and agents, as glab's
-//! `--output json`. JSON goes to stdout alone; messages for people stay on stderr.
+//! How commands print their results: text for people, or JSON for scripts and agents. JSON goes
+//! to stdout alone; messages for people stay on stderr.
 
 use std::sync::atomic::AtomicBool;
 
@@ -84,8 +84,8 @@ pub fn date(time: &DateTime<Utc>) -> String {
         .to_string()
 }
 
-/// How long ago `time` was, such as `3 hours ago`, as glab's lists show times: it reads the same
-/// in any time zone. JSON keeps the exact time.
+/// How long ago `time` was, such as `3 hours ago`: it reads the same in any time zone. JSON keeps
+/// the exact time.
 pub fn ago(time: &DateTime<Utc>) -> String {
     ago_from(time, &Utc::now())
 }

@@ -85,8 +85,8 @@ async fn main() -> ExitCode {
         Ok(()) => ExitCode::SUCCESS,
         Err(err) => {
             // A command that has already shown what went wrong just exits. Otherwise people get
-            // the error on stderr, and with -o json scripts get it on stdout too, as Supabase's
-            // CLI does, so stdout always holds JSON.
+            // the error on stderr, and with -o json scripts get it on stdout too, so stdout always
+            // holds JSON.
             if !err.is::<output::Reported>() {
                 eprintln!("Error: {err:?}");
                 if cli.output == output::Output::Json {

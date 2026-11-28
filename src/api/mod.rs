@@ -26,15 +26,18 @@ pub use storage::*;
 /// The CLI's OAuth client id, which Toaba knows.
 pub const CLIENT_ID: &str = "toaba-cli";
 
-/// The one Toaba API that customers use.
-pub const PRODUCTION_URL: &str = "https://api.toaba.io";
+/// The Toaba API the CLI calls.
+pub const PRODUCTION_URL: &str = "https://manage.toaba.io";
+
+/// Where production serves the routes game clients call.
+const GAME_URL: &str = "https://api.toaba.io";
 
 /// How many times a call waits when the API asks it to slow down, and the longest wait it accepts.
 /// A longer one fails at once, so a command never sits for minutes without saying why.
 const RATE_LIMIT_WAITS: u32 = 3;
 const RATE_LIMIT_WAIT_MAX: u64 = 60;
 
-/// How long a call may take in all, as glab's `auth status` allows.
+/// How long a call may take in all.
 const TIMEOUT: Duration = Duration::from_secs(30);
 
 /// The Toaba API. `TOABA_API_URL` points it elsewhere for development, such as a
@@ -83,12 +86,15 @@ impl Client {
         })
     }
 
-    /// A client for the same API that calls with the app's publishable key instead, for the
-    /// routes game clients call.
+    /// A client for the routes game clients call, with the app's publishable key.
     pub fn with_publishable_key(&self, key: &str, refused: impl Into<String>) -> Self {
+        let api_url = match self.api_url.as_str() {
+            PRODUCTION_URL => GAME_URL,
+            other => other,
+        };
         Self {
             http: self.http.clone(),
-            api_url: self.api_url.clone(),
+            api_url: api_url.to_string(),
             credential: Credential::PublishableKey(key.to_string()),
             refused: refused.into(),
         }
@@ -510,11 +516,25 @@ mod tests {
     use super::testing::{client, message};
     use super::*;
 
+    #[test]
+    fn game_routes_go_to_the_game_host_in_production() {
+        let production = Client::new(PRODUCTION_URL, "token", "refused").unwrap();
+        assert_eq!(
+            production.with_publishable_key("key", "refused").api_url,
+            GAME_URL
+        );
+        let local = Client::new("http://localhost:9080", "token", "refused").unwrap();
+        assert_eq!(
+            local.with_publishable_key("key", "refused").api_url,
+            "http://localhost:9080"
+        );
+    }
+
     #[tokio::test]
     async fn a_call_sends_the_token_and_unwraps_the_data() {
         let server = MockServer::start().await;
         Mock::given(method("GET"))
-            .and(path("/iam/v1/apps/app_a"))
+            .and(path("/v1/iam/apps/app_a"))
             .and(header("authorization", "Bearer toaba_pat_test"))
             .and(header("accept", "application/json"))
             .and(header_exists("user-agent"))
@@ -526,7 +546,7 @@ mod tests {
 
         let app: App = client(&server)
             .await
-            .get("/iam/v1/apps/app_a")
+            .get("/v1/iam/apps/app_a")
             .await
             .unwrap();
         assert_eq!(app.name, "Space Shooter");
@@ -537,7 +557,7 @@ mod tests {
     async fn a_post_sends_its_body_as_json() {
         let server = MockServer::start().await;
         Mock::given(method("POST"))
-            .and(path("/iam/v1/orgs/org_a/apps"))
+            .and(path("/v1/iam/orgs/org_a/apps"))
             .and(body_json(json!({ "name": "Puzzle" })))
             .respond_with(ResponseTemplate::new(201).set_body_json(json!({
                 "data": { "id": "app_b", "name": "Puzzle", "org_id": "org_a" }
@@ -547,7 +567,7 @@ mod tests {
 
         let app: App = client(&server)
             .await
-            .post("/iam/v1/orgs/org_a/apps", &json!({ "name": "Puzzle" }))
+            .post("/v1/iam/orgs/org_a/apps", &json!({ "name": "Puzzle" }))
             .await
             .unwrap();
         assert_eq!(app.id, "app_b");

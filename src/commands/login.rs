@@ -1,7 +1,7 @@
-//! `toaba login`, as glab's `auth login --device`: the OAuth device flow, then the new token's
+//! `toaba login`: the OAuth device flow, then the new token's
 //! owner, org and apps, saved as the org's login. In a terminal one spinner line follows the login from
 //! start to result, with a bar that drains as the code expires; elsewhere, such as in CI, it prints
-//! glab's plain lines.
+//! plain lines.
 
 use std::time::{Duration, Instant};
 

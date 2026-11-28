@@ -1,6 +1,5 @@
-//! `toaba app`: the apps your logins reach, the one commands use, and their publishable keys, as
-//! Supabase's `projects` works with projects. The app in use decides the org too, so there's
-//! nothing else to switch. Apps and keys are created in the dashboard.
+//! `toaba app`: the apps your logins reach, the one commands use, and their publishable keys. The
+//! app in use decides the org too, so there's nothing else to switch. Apps and keys are created in the dashboard.
 
 use anyhow::{Context as _, bail};
 use clap::Subcommand;

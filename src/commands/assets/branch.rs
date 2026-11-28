@@ -1,6 +1,5 @@
 //! `toaba assets branch`: a bucket per branch or pull request, in the app's `branches` environment,
-//! to try a build's content before it's merged, as GitLab's review apps or Supabase's preview
-//! branches. A pipeline runs the same command on every push.
+//! to try a build's content before it's merged. A pipeline runs the same command on every push.
 
 use std::path::PathBuf;
 
@@ -499,7 +498,7 @@ mod tests {
     /// A server where staging/assets has release #2 v1.4, holding ui/logo.png.
     async fn released() -> MockServer {
         let server = MockServer::start().await;
-        let staging = "/storage/v1/apps/app_a/environments/staging/buckets";
+        let staging = "/v1/storage/apps/app_a/environments/staging/buckets";
         Mock::given(method("GET"))
             .and(path(staging))
             .respond_with(ResponseTemplate::new(200).set_body_json(json!({ "data": [{
@@ -585,7 +584,7 @@ mod tests {
     async fn a_bucket_without_a_release_can_t_start_a_branch() {
         let server = MockServer::start().await;
         Mock::given(method("GET"))
-            .and(path("/storage/v1/apps/app_a/environments/staging/buckets"))
+            .and(path("/v1/storage/apps/app_a/environments/staging/buckets"))
             .respond_with(ResponseTemplate::new(200).set_body_json(json!({ "data": [{
                 "id": "assets", "name": "Assets", "write_access": "open", "private": false, "revision": 1, "entry_count": 0, "release_count": 0,
                 "unreleased_count": 4, "tags": [],

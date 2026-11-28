@@ -8,17 +8,17 @@ use super::Client;
 impl Client {
     /// The token in use.
     pub async fn current_token(&self) -> anyhow::Result<CurrentToken> {
-        self.get("/iam/v1/access_tokens/current").await
+        self.get("/v1/iam/access_tokens/current").await
     }
 
     /// The org's apps that the token reaches, by name.
     pub async fn apps(&self, org_id: &str) -> anyhow::Result<Vec<App>> {
-        self.get(&format!("/iam/v1/orgs/{org_id}/apps")).await
+        self.get(&format!("/v1/iam/orgs/{org_id}/apps")).await
     }
 
     /// The app's publishable keys, oldest first.
     pub async fn publishable_keys(&self, app_id: &str) -> anyhow::Result<Vec<PublishableKey>> {
-        self.get(&format!("/iam/v1/apps/{app_id}/publishable_keys"))
+        self.get(&format!("/v1/iam/apps/{app_id}/publishable_keys"))
             .await
     }
 }
