@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.3.1
+
+- Calls the management API at manage.toaba.io, where Toaba now serves it; 0.2.0 and 0.3.0 can't reach it.
+
 ## 0.3.0
 
 - `toaba game-data generate` writes the code generated from a bookmark's game data, for CI.
