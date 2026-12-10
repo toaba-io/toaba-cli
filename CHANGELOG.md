@@ -2,7 +2,13 @@
 
 ## 0.3.0
 
-`toaba game-data generate` writes the code generated from a bookmark's game data, for CI.
+- `toaba game-data generate` writes the code generated from a bookmark's game data, for CI.
+- `toaba assets bucket list` shows each bucket's limits on file size and type.
+- `toaba assets sync` checks the bucket's limits before uploading and lists the files they refuse.
+- `toaba assets promote` names the files the target bucket's limits refuse.
+- `toaba assets branch sync --from` gives a new branch its base's limits, and checks the base's release against them.
+- A branch of a private bucket is private.
+- Lists end when the API sends an empty page token.
 
 ## 0.2.0
 
