@@ -50,6 +50,11 @@ enum Command {
         #[command(subcommand)]
         command: commands::assets::Command,
     },
+    /// Your app's game data: the code generated from it
+    GameData {
+        #[command(subcommand)]
+        command: commands::game_data::Command,
+    },
 }
 
 #[tokio::main]
@@ -74,6 +79,7 @@ async fn main() -> ExitCode {
         Command::Status => commands::status::run(cli.output).await,
         Command::App { command } => commands::app::run(command, cli.output).await,
         Command::Assets { command } => commands::assets::run(command, cli.output).await,
+        Command::GameData { command } => commands::game_data::run(command, cli.output).await,
     };
     match result {
         Ok(()) => ExitCode::SUCCESS,

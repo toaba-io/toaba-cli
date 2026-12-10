@@ -107,6 +107,28 @@ pub fn few(items: &[String], separator: &str) -> String {
     }
 }
 
+/// How many changes of each kind a plan lists before it says how many more there are.
+pub const LISTED: usize = 20;
+
+/// A line for each row, ending in `what`, then how many of the `total` aren't among them.
+pub fn listing(
+    mark: &str,
+    rows: &[String],
+    total: usize,
+    what: &str,
+    dim: &dyn Fn(&str) -> String,
+) -> String {
+    let mut text = String::new();
+    for row in rows {
+        text.push_str(&format!("  {mark} {row}  {}\n", dim(what)));
+    }
+    if total > rows.len() {
+        let more = format!("… and {} more {what}", total - rows.len());
+        text.push_str(&format!("  {mark} {}\n", dim(&more)));
+    }
+    text
+}
+
 /// Prints a table on stdout: the headers, then the rows, each column as wide as its widest cell.
 pub fn table<const N: usize>(headers: [&str; N], rows: &[[String; N]]) {
     let widths: [usize; N] =

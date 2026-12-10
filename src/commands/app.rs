@@ -169,24 +169,17 @@ async fn keys(arg: AppArg, env: bool, output: Output) -> anyhow::Result<()> {
     }
     // Found before the spinner starts, since finding it may ask which app.
     let target = target::app(arg).await?;
+    if env {
+        let newest = progress::during("Loading the keys…", target.newest_publishable_key()).await?;
+        println!("TOABA_APP_ID={}", target.app_id);
+        println!("TOABA_PUBLISHABLE_KEY={}", newest.key);
+        return Ok(());
+    }
     let keys = progress::during(
         "Loading the keys…",
         target.client.publishable_keys(&target.app_id),
     )
     .await?;
-
-    if env {
-        // The newest, which is the one to ship while an older one is being retired.
-        let newest = keys.last().with_context(|| {
-            format!(
-                "{} has no publishable key yet, create one in the dashboard",
-                target.app_name
-            )
-        })?;
-        println!("TOABA_APP_ID={}", target.app_id);
-        println!("TOABA_PUBLISHABLE_KEY={}", newest.key);
-        return Ok(());
-    }
     if output == Output::Json {
         return print_json(&json!({ "publishable_keys": keys }));
     }

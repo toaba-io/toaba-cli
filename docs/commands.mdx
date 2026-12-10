@@ -288,3 +288,22 @@ toaba assets branch close [OPTIONS] <BRANCH>
 | --- | --- |
 | `--app <APP>` | The app, by name or id [default: TOABA_APP, then the app in use]. Environment: `TOABA_APP`. |
 | `-y`, `--yes` | Go ahead without asking; needed where there's nobody to ask, as in CI. |
+
+## toaba game-data generate
+
+Write the code generated from a bookmark's game data into a folder.
+
+Rewrites the .g.cs files that changed and deletes those the code no longer has, keeping your own files, as the Unity editor's Generate Game Data Code does. --check writes nothing and exits with code 1 when the files would change.
+
+```text
+toaba game-data generate [OPTIONS]
+```
+
+| Option | Description |
+| --- | --- |
+| `--bookmark <BOOKMARK>` | The bookmark whose deploy the code is generated from. Default: `production`. |
+| `--namespace <NAMESPACE>` | The namespace of the generated code. Default: `GameDefinitions`. |
+| `--target <TARGET>` | The language and engine the code is for. One of `csharp-unity`. Default: `csharp-unity`. |
+| `--out <DIR>` | The folder to write into, created if missing. Default: `Assets/Toaba/Generated`. |
+| `--check` | Write nothing, and exit with code 1 when the files would change. |
+| `--app <APP>` | The app, by name or id [default: TOABA_APP, then the app in use]. Environment: `TOABA_APP`. |

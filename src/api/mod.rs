@@ -3,6 +3,7 @@
 //! `{"error": "<code>"}`; `Client` unwraps the first and turns the second into `Error`, with one
 //! wording per code, so every command reports problems the same way.
 
+mod game_code;
 mod iam;
 mod storage;
 
@@ -12,12 +13,13 @@ use std::time::Duration;
 
 use anyhow::Context as _;
 use indicatif::HumanBytes;
-use reqwest::header::{ACCEPT, RETRY_AFTER};
+use reqwest::header::{ACCEPT, HeaderValue, RETRY_AFTER};
 use reqwest::{Method, Response, StatusCode};
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
+pub use game_code::*;
 pub use iam::*;
 pub use storage::*;
 
@@ -54,13 +56,21 @@ pub fn http() -> anyhow::Result<reqwest::Client> {
         .build()?)
 }
 
-/// Calls the Toaba API with one token.
+/// Calls the Toaba API with one token, or with an app's publishable key.
 pub struct Client {
     http: reqwest::Client,
     api_url: String,
-    token: String,
-    /// What to say when the API refuses the token, which depends on where it came from.
+    credential: Credential,
+    /// What to say when the API refuses the credential, which depends on where it came from.
     refused: String,
+}
+
+/// What a call sends to say who's calling.
+enum Credential {
+    /// A token, in `Authorization: Bearer`.
+    Token(String),
+    /// An app's publishable key, in `apikey`, as game clients send it.
+    PublishableKey(String),
 }
 
 impl Client {
@@ -68,9 +78,20 @@ impl Client {
         Ok(Self {
             http: http()?,
             api_url: api_url.to_string(),
-            token: token.to_string(),
+            credential: Credential::Token(token.to_string()),
             refused: refused.into(),
         })
+    }
+
+    /// A client for the same API that calls with the app's publishable key instead, for the
+    /// routes game clients call.
+    pub fn with_publishable_key(&self, key: &str, refused: impl Into<String>) -> Self {
+        Self {
+            http: self.http.clone(),
+            api_url: self.api_url.clone(),
+            credential: Credential::PublishableKey(key.to_string()),
+            refused: refused.into(),
+        }
     }
 
     pub async fn get<T: DeserializeOwned>(&self, path: &str) -> anyhow::Result<T> {
@@ -199,8 +220,16 @@ impl Client {
             .http
             .request(method, format!("{}{path}", self.api_url))
             .query(query)
-            .bearer_auth(&self.token)
             .header(ACCEPT, "application/json");
+        request = match &self.credential {
+            Credential::Token(token) => request.bearer_auth(token),
+            Credential::PublishableKey(key) => {
+                let mut value = HeaderValue::from_str(key)
+                    .context("the publishable key isn't a valid header value")?;
+                value.set_sensitive(true);
+                request.header("apikey", value)
+            }
+        };
         if let Some(key) = idempotency_key {
             request = request.header("Idempotency-Key", key);
         }

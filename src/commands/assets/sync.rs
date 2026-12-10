@@ -10,7 +10,7 @@ use serde_json::json;
 
 use super::release::{CutRelease, cut_release};
 use super::tag::{point_tags, tag_name};
-use crate::output::{Output, pad, plain, print_json, width};
+use crate::output::{LISTED, Output, listing, pad, plain, print_json, width};
 use crate::prompt::YesArg;
 use crate::target::{self, AppArg, Bucket, BucketRef};
 use crate::{api, mirror, progress, theme};
@@ -243,25 +243,6 @@ fn refused_text(groups: &[(Vec<(&str, String)>, String)]) -> String {
         .collect()
 }
 
-/// A line for each row, ending in `what`, then how many of the `total` aren't among them.
-fn listing(
-    mark: &str,
-    rows: &[String],
-    total: usize,
-    what: &str,
-    dim: &dyn Fn(&str) -> String,
-) -> String {
-    let mut text = String::new();
-    for row in rows {
-        text.push_str(&format!("  {mark} {row}  {}\n", dim(what)));
-    }
-    if total > rows.len() {
-        let more = format!("… and {} more {what}", total - rows.len());
-        text.push_str(&format!("  {mark} {}\n", dim(&more)));
-    }
-    text
-}
-
 /// Shows the plan: on stdout as the result, or with -o json on stderr, for the person `asking`.
 pub(super) fn show_plan(plan: &mirror::Plan, output: Output, asking: bool) {
     if output == Output::Text {
@@ -308,9 +289,6 @@ pub(super) fn with_plan(plan: &mirror::Plan, fields: serde_json::Value) -> serde
     }
     result
 }
-
-/// How many changes of each kind a plan lists before it says how many more there are.
-const LISTED: usize = 20;
 
 /// The plan's changes, a line each, then its summary; coloured for stdout or for stderr.
 fn plan_text(plan: &mirror::Plan, stdout: bool) -> String {

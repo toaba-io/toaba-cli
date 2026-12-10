@@ -69,6 +69,18 @@ impl std::fmt::Display for Bucket<'_> {
 }
 
 impl Target {
+    /// The app's newest publishable key, which is the one to ship while an older one is being
+    /// retired.
+    pub async fn newest_publishable_key(&self) -> anyhow::Result<api::PublishableKey> {
+        let mut keys = self.client.publishable_keys(&self.app_id).await?;
+        keys.pop().with_context(|| {
+            format!(
+                "{} has no publishable key yet, create one in the dashboard",
+                self.app_name
+            )
+        })
+    }
+
     /// The app's bucket. Fails when the app has none by that name, naming the ones it has.
     pub async fn bucket(&self, name: &BucketRef) -> anyhow::Result<Bucket<'_>> {
         if let Some(bucket) = self.find_bucket(name).await? {

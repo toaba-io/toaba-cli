@@ -215,6 +215,13 @@ thread_local! {
 pub struct TestDir(PathBuf);
 
 #[cfg(test)]
+impl TestDir {
+    pub fn path(&self) -> &Path {
+        &self.0
+    }
+}
+
+#[cfg(test)]
 impl Drop for TestDir {
     fn drop(&mut self) {
         TEST_DIR.with(|test_dir| *test_dir.borrow_mut() = None);

@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.3.0
+
+`toaba game-data generate` writes the code generated from a bookmark's game data, for CI.
+
 ## 0.2.0
 
 `toaba assets sync` and `toaba assets branch sync` keep the files that are in the bucket but not in
