@@ -42,8 +42,8 @@ pub struct GenerateArgs {
     /// The namespace of the generated code
     #[arg(long, default_value = "GameDefinitions")]
     namespace: String,
-    /// The language and engine the code is for
-    #[arg(long, value_enum, default_value_t = CodeTarget::CsharpUnity)]
+    /// The language the code is for
+    #[arg(long, value_enum, default_value_t = CodeTarget::Csharp)]
     target: CodeTarget,
     /// The folder to write into, created if missing
     #[arg(long, value_name = "DIR", default_value = "Assets/Toaba/Generated")]
@@ -55,8 +55,8 @@ pub struct GenerateArgs {
 
 #[derive(Clone, Copy, ValueEnum)]
 pub enum CodeTarget {
-    /// C# for Unity
-    CsharpUnity,
+    /// C#, for Unity and .NET
+    Csharp,
 }
 
 fn bookmark(text: &str) -> Result<String, String> {
@@ -404,7 +404,7 @@ mod tests {
         GenerateArgs {
             bookmark: "production".into(),
             namespace: "GameDefinitions".into(),
-            target: CodeTarget::CsharpUnity,
+            target: CodeTarget::Csharp,
             out: out.to_path_buf(),
             check,
         }
@@ -416,7 +416,7 @@ mod tests {
             .map(|(path, content)| json!({ "path": path, "content": content }))
             .collect();
         ResponseTemplate::new(200).set_body_json(json!({ "data": {
-            "target": "csharp-unity", "format": 1, "bookmark": "production",
+            "target": "csharp", "format": 1, "bookmark": "production",
             "definitions_sha256": "c41d", "files": files,
         }}))
     }
@@ -436,7 +436,7 @@ mod tests {
         Mock::given(method("GET"))
             .and(path(CODE))
             .and(header("apikey", "pk_new"))
-            .and(query_param("target", "csharp-unity"))
+            .and(query_param("target", "csharp"))
             .and(query_param("format", "1"))
             .and(query_param("namespace", "GameDefinitions"))
             .respond_with(answer)
@@ -703,7 +703,7 @@ mod tests {
             result(&generate, &code, &changes),
             json!({
                 "bookmark": "production",
-                "target": "csharp-unity",
+                "target": "csharp",
                 "format": 1,
                 "definitions_sha256": "c41d",
                 "out": dir.path().display().to_string(),
