@@ -37,7 +37,7 @@ pub enum Command {
 #[derive(clap::Args)]
 pub struct GenerateArgs {
     /// The bookmark whose deploy the code is generated from
-    #[arg(long, default_value = "production", value_parser = bookmark)]
+    #[arg(long, default_value = "production", value_parser = target::slug("bookmark"))]
     bookmark: String,
     /// The namespace of the generated code
     #[arg(long, default_value = "GameDefinitions")]
@@ -57,14 +57,6 @@ pub struct GenerateArgs {
 pub enum CodeTarget {
     /// C#, for Unity and .NET
     Csharp,
-}
-
-fn bookmark(text: &str) -> Result<String, String> {
-    if target::is_slug(text) {
-        Ok(text.to_string())
-    } else {
-        Err("a bookmark is lowercase letters, digits and hyphens, starting with a letter".into())
-    }
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -388,17 +380,10 @@ mod tests {
 
     use super::*;
     use crate::config;
+    use crate::testing::{self, put};
 
     const KEYS: &str = "/v1/iam/apps/app_a/publishable_keys";
     const CODE: &str = "/v1/game_code/apps/app_a/bookmarks/production/code";
-
-    fn put(root: &Path, files: &[(&str, &str)]) {
-        for (path, content) in files {
-            let path = root.join(path);
-            fs::create_dir_all(path.parent().unwrap()).unwrap();
-            fs::write(path, content).unwrap();
-        }
-    }
 
     fn args(out: &Path, check: bool) -> GenerateArgs {
         GenerateArgs {
@@ -449,12 +434,7 @@ mod tests {
         server: &MockServer,
         args: &GenerateArgs,
     ) -> anyhow::Result<(api::GameCode, Changes)> {
-        let target = Target {
-            client: api::testing::client(server).await,
-            app_id: "app_a".into(),
-            app_name: "Space Shooter".into(),
-        };
-        generate(&target, args).await
+        generate(&testing::target(server).await, args).await
     }
 
     #[tokio::test]

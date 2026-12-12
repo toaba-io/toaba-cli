@@ -10,6 +10,8 @@ mod prompt;
 #[cfg(test)]
 mod reference;
 mod target;
+#[cfg(test)]
+mod testing;
 mod theme;
 
 use std::process::ExitCode;
@@ -55,6 +57,11 @@ enum Command {
         #[command(subcommand)]
         command: commands::game_data::Command,
     },
+    /// Your app's functions: deploy them to a channel, roll back, promote
+    Functions {
+        #[command(subcommand)]
+        command: commands::functions::Command,
+    },
 }
 
 #[tokio::main]
@@ -80,6 +87,7 @@ async fn main() -> ExitCode {
         Command::App { command } => commands::app::run(command, cli.output).await,
         Command::Assets { command } => commands::assets::run(command, cli.output).await,
         Command::GameData { command } => commands::game_data::run(command, cli.output).await,
+        Command::Functions { command } => commands::functions::run(command, cli.output).await,
     };
     match result {
         Ok(()) => ExitCode::SUCCESS,

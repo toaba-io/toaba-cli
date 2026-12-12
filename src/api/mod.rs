@@ -3,6 +3,7 @@
 //! `{"error": "<code>"}`; `Client` unwraps the first and turns the second into `Error`, with one
 //! wording per code, so every command reports problems the same way.
 
+mod functions;
 mod game_code;
 mod iam;
 mod storage;
@@ -13,12 +14,13 @@ use std::time::Duration;
 
 use anyhow::Context as _;
 use indicatif::HumanBytes;
-use reqwest::header::{ACCEPT, HeaderValue, RETRY_AFTER};
-use reqwest::{Method, Response, StatusCode};
+use reqwest::header::{ACCEPT, CONTENT_TYPE, HeaderValue, RETRY_AFTER};
+use reqwest::{Method, RequestBuilder, Response, StatusCode};
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
+pub use functions::*;
 pub use game_code::*;
 pub use iam::*;
 pub use storage::*;
@@ -39,6 +41,8 @@ const RATE_LIMIT_WAIT_MAX: u64 = 60;
 
 /// How long a call may take in all.
 const TIMEOUT: Duration = Duration::from_secs(30);
+
+const UPLOAD_TIMEOUT: Duration = Duration::from_secs(5 * 60);
 
 /// The Toaba API. `TOABA_API_URL` points it elsewhere for development, such as a
 /// local stack at `http://localhost:9080`.
@@ -146,6 +150,16 @@ impl Client {
         decode(response, path).await
     }
 
+    async fn put_zip<T: DeserializeOwned>(&self, path: &str, zip: Vec<u8>) -> anyhow::Result<T> {
+        let request = self
+            .request(Method::PUT, path, &[])?
+            .header(CONTENT_TYPE, "application/zip")
+            .timeout(UPLOAD_TIMEOUT)
+            .body(zip);
+        let response = self.dispatch(request, UPLOAD_TIMEOUT).await?;
+        Ok(decode::<Data<T>>(response, path).await?.data)
+    }
+
     /// `POST path` for something that must happen once, such as cutting a release. Sent again, up
     /// to three times, when no answer arrives: the idempotency key keeps that from doing it twice.
     async fn post_once<T: DeserializeOwned>(
@@ -222,12 +236,28 @@ impl Client {
         body: Option<&impl Serialize>,
         idempotency_key: Option<&str>,
     ) -> anyhow::Result<Response> {
-        let mut request = self
+        let mut request = self.request(method, path, query)?;
+        if let Some(key) = idempotency_key {
+            request = request.header("Idempotency-Key", key);
+        }
+        if let Some(body) = body {
+            request = request.json(body);
+        }
+        self.dispatch(request, TIMEOUT).await
+    }
+
+    fn request(
+        &self,
+        method: Method,
+        path: &str,
+        query: &[(&str, &str)],
+    ) -> anyhow::Result<RequestBuilder> {
+        let request = self
             .http
             .request(method, format!("{}{path}", self.api_url))
             .query(query)
             .header(ACCEPT, "application/json");
-        request = match &self.credential {
+        Ok(match &self.credential {
             Credential::Token(token) => request.bearer_auth(token),
             Credential::PublishableKey(key) => {
                 let mut value = HeaderValue::from_str(key)
@@ -235,20 +265,20 @@ impl Client {
                 value.set_sensitive(true);
                 request.header("apikey", value)
             }
-        };
-        if let Some(key) = idempotency_key {
-            request = request.header("Idempotency-Key", key);
-        }
-        if let Some(body) = body {
-            request = request.json(body);
-        }
+        })
+    }
 
+    async fn dispatch(
+        &self,
+        request: RequestBuilder,
+        timeout: Duration,
+    ) -> anyhow::Result<Response> {
         let response = request.send().await.map_err(|err| {
             if err.is_timeout() {
                 anyhow::anyhow!(
                     "the Toaba API at {} didn't answer within {} seconds",
                     self.api_url,
-                    TIMEOUT.as_secs()
+                    timeout.as_secs()
                 )
             } else {
                 anyhow::Error::new(err)
@@ -458,6 +488,13 @@ impl fmt::Display for Error {
             Some("scheduled_for_deletion") => {
                 f.write_str("it's scheduled for deletion, so it can't change until it's restored")
             }
+            Some("bundle_too_large") => {
+                f.write_str("the bundle is over 100 MB, the most Toaba takes")
+            }
+            Some("too_many_uploads") => {
+                f.write_str("Toaba is taking as many bundles as it can, try again shortly")
+            }
+            Some("upload_timed_out") => f.write_str("the upload took longer than 5 minutes"),
             Some("rate_limited") => match self.retry_after {
                 Some(seconds) => write!(f, "too many requests, try again in {seconds} seconds"),
                 None => f.write_str("too many requests, try again shortly"),

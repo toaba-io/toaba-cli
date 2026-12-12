@@ -10,6 +10,7 @@ crates that use it.
 - [utf8_iter 1.1.0](https://github.com/hsivonen/utf8_iter)
 - [utf_types 1.0.0](https://github.com/hsivonen/utf_types)
 - [zeroize 1.9.1](https://github.com/RustCrypto/utils)
+- [zeroize_derive 1.5.0](https://github.com/RustCrypto/utils)
 
 ```text
 
@@ -1357,6 +1358,7 @@ OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 - [anstyle-wincon 3.0.11](https://github.com/rust-cli/anstyle.git)
 - [anstyle 1.0.14](https://github.com/rust-cli/anstyle.git)
 - [colorchoice 1.0.5](https://github.com/rust-cli/anstyle.git)
+- [crc32fast 1.5.6](https://github.com/srijs/rust-crc32fast)
 - [is_terminal_polyfill 1.70.2](https://github.com/polyfill-rs/is_terminal_polyfill)
 - [once_cell_polyfill 1.70.2](https://github.com/polyfill-rs/once_cell_polyfill)
 
@@ -3461,13 +3463,17 @@ limitations under the License.
 - [bstr 1.13.1](https://github.com/BurntSushi/bstr)
 - [cfg-if 1.0.5](https://github.com/rust-lang/cfg-if)
 - [displaydoc 0.2.7](https://github.com/yaahc/displaydoc)
+- [equivalent 1.0.3](https://github.com/indexmap-rs/equivalent)
 - [errno 0.3.14](https://github.com/lambda-fairy/rust-errno)
+- [flate2 1.1.11](https://github.com/rust-lang/flate2-rs)
 - [form_urlencoded 1.2.2](https://github.com/servo/rust-url)
+- [hashbrown 0.17.1](https://github.com/rust-lang/hashbrown)
 - [heck 0.5.0](https://github.com/withoutboats/heck)
 - [httparse 1.10.1](https://github.com/seanmonstar/httparse)
 - [hyper-rustls 0.27.10](https://github.com/rustls/hyper-rustls)
 - [idna 1.1.0](https://github.com/servo/rust-url/)
 - [idna_adapter 1.2.2](https://github.com/hsivonen/idna_adapter)
+- [indexmap 2.14.2](https://github.com/indexmap-rs/indexmap)
 - [log 0.4.35](https://github.com/rust-lang/log)
 - [mime 0.3.18](https://github.com/hyperium/mime)
 - [num-traits 0.2.19](https://github.com/rust-num/num-traits)
@@ -4110,6 +4116,7 @@ APPENDIX: How to apply the Apache License to your work.
 ## Apache License 2.0
 
 - [getrandom 0.2.17](https://github.com/rust-random/getrandom)
+- [getrandom 0.4.3](https://github.com/rust-random/getrandom)
 - [rand_chacha 0.3.1](https://github.com/rust-random/rand)
 
 ```text
@@ -4320,6 +4327,7 @@ limitations under the License.
 ## Apache License 2.0
 
 - [anyhow 1.0.104](https://github.com/dtolnay/anyhow)
+- [constant_time_eq 0.6.2](https://codeberg.org/cesarb/constant_time_eq)
 - [itoa 1.0.19](https://github.com/dtolnay/itoa)
 - [libc 0.2.191](https://github.com/rust-lang/libc)
 - [pin-project-lite 0.2.17](https://github.com/taiki-e/pin-project-lite)
@@ -4340,6 +4348,7 @@ limitations under the License.
 - [thiserror-impl 1.0.69](https://github.com/dtolnay/thiserror)
 - [thiserror 1.0.69](https://github.com/dtolnay/thiserror)
 - [timeago 0.6.1](https://github.com/vi/timeago)
+- [typed-path 0.13.0](https://github.com/chipsenkbeil/typed-path)
 - [unicode-ident 1.0.27](https://github.com/dtolnay/unicode-ident)
 - [utf8parse 0.2.2](https://github.com/alacritty/vte)
 
@@ -6091,6 +6100,7 @@ WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 ## MIT License
 
 - [tracing-core 0.1.36](https://github.com/tokio-rs/tracing)
+- [zip 9.9.0](https://github.com/zip-rs/zip2)
 
 ```text
 The MIT License (MIT)
@@ -6448,5 +6458,32 @@ SPDX-License-Identifier: Unicode-3.0
 
 Portions of ICU4X may have been adapted from ICU4C and/or ICU4J.
 ICU 1.8.1 to ICU 57.1 © 1995-2016 International Business Machines Corporation and others.
+
+```
+
+## zlib License
+
+- [zlib-rs 0.6.9](https://github.com/trifectatechfoundation/zlib-rs)
+
+```text
+(C) 2024 Trifecta Tech Foundation 
+
+This software is provided 'as-is', without any express or implied
+warranty. In no event will the authors be held liable for any damages
+arising from the use of this software.
+
+Permission is granted to anyone to use this software for any purpose,
+including commercial applications, and to alter it and redistribute it
+freely, subject to the following restrictions:
+
+1. The origin of this software must not be misrepresented; you must not
+   claim that you wrote the original software. If you use this software
+   in a product, an acknowledgment in the product documentation would be
+   appreciated but is not required.
+
+2. Altered source versions must be plainly marked as such, and must not be
+   misrepresented as being the original software.
+
+3. This notice may not be removed or altered from any source distribution.
 
 ```

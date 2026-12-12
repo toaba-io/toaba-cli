@@ -32,6 +32,7 @@ tokio = { version = "1.54.1", features = ["fs", "macros", "rt-multi-thread", "si
 tokio-util = { version = "0.7.20", features = ["io"] }
 toml = "1.2.1"
 walkdir = "2.5.0"
+zip = { version = "9.9.0", default-features = false, features = ["deflate-flate2-zlib-rs"] }
 
 [dev-dependencies]
 wiremock = "0.6.5"

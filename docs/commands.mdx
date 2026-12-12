@@ -307,3 +307,84 @@ toaba game-data generate [OPTIONS]
 | `--out <DIR>` | The folder to write into, created if missing. Default: `Assets/Toaba/Generated`. |
 | `--check` | Write nothing, and exit with code 1 when the files would change. |
 | `--app <APP>` | The app, by name or id [default: TOABA_APP, then the app in use]. Environment: `TOABA_APP`. |
+
+## toaba functions deploy
+
+Upload functions and deploy them to a channel.
+
+PATH is the folder `dotnet publish` wrote, with functions.json at its root, or a zip of it. Waits until the functions serve; until then, and if they fail, the channel's calls run what they ran before.
+
+```text
+toaba functions deploy [OPTIONS] <PATH>
+```
+
+| Argument | Description |
+| --- | --- |
+| `<PATH>` | The `dotnet publish` folder, or a zip of it. |
+
+| Option | Description |
+| --- | --- |
+| `--channel <CHANNEL>` | The channel. Default: `main`. |
+| `--app <APP>` | The app, by name or id [default: TOABA_APP, then the app in use]. Environment: `TOABA_APP`. |
+| `-y`, `--yes` | Go ahead without asking; needed where there's nobody to ask, as in CI. |
+
+## toaba functions status
+
+Show the functions serving a channel, and the ones before them.
+
+```text
+toaba functions status [OPTIONS]
+```
+
+| Option | Description |
+| --- | --- |
+| `--channel <CHANNEL>` | The channel. Default: `main`. |
+| `--app <APP>` | The app, by name or id [default: TOABA_APP, then the app in use]. Environment: `TOABA_APP`. |
+
+## toaba functions rollback
+
+Deploy again the functions that served a channel before the ones serving it now.
+
+```text
+toaba functions rollback [OPTIONS]
+```
+
+| Option | Description |
+| --- | --- |
+| `--channel <CHANNEL>` | The channel. Default: `main`. |
+| `--app <APP>` | The app, by name or id [default: TOABA_APP, then the app in use]. Environment: `TOABA_APP`. |
+| `-y`, `--yes` | Go ahead without asking; needed where there's nobody to ask, as in CI. |
+
+## toaba functions promote
+
+Deploy the functions serving one channel to another, main by default.
+
+```text
+toaba functions promote [OPTIONS] <FROM>
+```
+
+| Argument | Description |
+| --- | --- |
+| `<FROM>` | The channel whose functions to deploy. |
+
+| Option | Description |
+| --- | --- |
+| `--to <CHANNEL>` | The channel to deploy them to. Default: `main`. |
+| `--app <APP>` | The app, by name or id [default: TOABA_APP, then the app in use]. Environment: `TOABA_APP`. |
+| `-y`, `--yes` | Go ahead without asking; needed where there's nobody to ask, as in CI. |
+
+## toaba functions delete
+
+Delete a channel's functions; its calls then run main's.
+
+Deleting main's leaves the app's other channels without functions, unless they have their own. Asks first, unless --yes is passed.
+
+```text
+toaba functions delete [OPTIONS]
+```
+
+| Option | Description |
+| --- | --- |
+| `--channel <CHANNEL>` | The channel. Default: `main`. |
+| `--app <APP>` | The app, by name or id [default: TOABA_APP, then the app in use]. Environment: `TOABA_APP`. |
+| `-y`, `--yes` | Go ahead without asking; needed where there's nobody to ask, as in CI. |

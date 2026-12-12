@@ -385,6 +385,19 @@ impl std::fmt::Display for BucketRef {
     }
 }
 
+/// A command-line value parser for an id people choose, called `noun` in its error.
+pub fn slug(noun: &'static str) -> impl Fn(&str) -> Result<String, String> + Clone {
+    move |text| {
+        if is_slug(text) {
+            Ok(text.to_string())
+        } else {
+            Err(format!(
+                "a {noun} is lowercase letters, digits and hyphens, starting with a letter"
+            ))
+        }
+    }
+}
+
 /// An id people choose: a lowercase letter, then lowercase letters and digits in parts joined by
 /// single hyphens, 63 characters at most.
 pub fn is_slug(text: &str) -> bool {

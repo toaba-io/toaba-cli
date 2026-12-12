@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.4.0
+
+- `toaba functions deploy` uploads a `dotnet publish` folder or zip to a channel, `main` by default, and waits until it serves.
+- `toaba functions status` shows the functions serving a channel, the ones before them, and a deploy that failed or is under way.
+- `toaba functions rollback` deploys a channel's previous functions again.
+- `toaba functions promote` deploys the functions serving one channel to another, `main` by default.
+- `toaba functions delete` removes a channel's functions, so its calls run `main`'s.
+
 ## 0.3.1
 
 - Calls the management API at manage.toaba.io, where Toaba now serves it; 0.2.0 and 0.3.0 can't reach it.

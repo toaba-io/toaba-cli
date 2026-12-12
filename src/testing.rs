@@ -1,0 +1,25 @@
+//! What command tests share.
+
+use std::path::Path;
+
+use wiremock::MockServer;
+
+use crate::api;
+use crate::target::Target;
+
+pub async fn target(server: &MockServer) -> Target {
+    Target {
+        client: api::testing::client(server).await,
+        app_id: "app_a".into(),
+        app_name: "Space Shooter".into(),
+    }
+}
+
+/// Writes each file under `root`, with the folders it needs.
+pub fn put(root: &Path, files: &[(&str, &str)]) {
+    for (path, content) in files {
+        let path = root.join(path);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, content).unwrap();
+    }
+}
