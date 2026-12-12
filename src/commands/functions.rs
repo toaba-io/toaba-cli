@@ -148,7 +148,7 @@ async fn deploy(
         "Deploy functions {} to channel {}{}",
         bold(short_hash(&sha256)),
         bold(channel),
-        replacing(channel, current.as_ref())
+        replacing(target, channel, current.as_ref()).await?
     );
     yes.confirm("Deploy?")?;
     let started = progress::during(
@@ -183,7 +183,7 @@ async fn rollback(
         "Roll channel {} back to functions {}{}",
         bold(channel),
         bold(short_hash(&previous.bundle_sha256)),
-        replacing(channel, Some(&current))
+        replacing(target, channel, Some(&current)).await?
     );
     yes.confirm("Roll back?")?;
     redeploy(target, channel, &previous.bundle_sha256, None, output).await
@@ -220,7 +220,7 @@ async fn promote(
         bold(short_hash(sha256)),
         bold(from),
         bold(to),
-        replacing(to, current.as_ref())
+        replacing(target, to, current.as_ref()).await?
     );
     yes.confirm("Promote?")?;
     redeploy(target, to, sha256, Some(from), output).await
@@ -336,6 +336,7 @@ async fn follow(
         bold(channel),
         bold(short_hash(sha256))
     );
+    eprintln!("Players get them within 30 seconds.");
     if output == Output::Json {
         return print_json(&json!({ "channel": channel, "deployment": deployment }));
     }
@@ -449,12 +450,18 @@ fn serving_hash(deployment: Option<&api::FunctionsDeployment>) -> Option<&str> {
         .map(|serving| serving.bundle_sha256.as_str())
 }
 
-fn replacing(channel: &str, current: Option<&api::FunctionsDeployment>) -> String {
-    match (serving_hash(current), channel) {
-        (Some(sha256), _) => format!(", replacing functions {}", short_hash(sha256)),
-        (None, "main") => ", which has none serving yet".to_string(),
-        (None, _) => ", which runs main's now".to_string(),
+async fn replacing(
+    target: &Target,
+    channel: &str,
+    current: Option<&api::FunctionsDeployment>,
+) -> anyhow::Result<String> {
+    if let Some(sha256) = serving_hash(current) {
+        return Ok(format!(", replacing functions {}", short_hash(sha256)));
     }
+    if channel != "main" && serving_hash(read(target, "main").await?.as_ref()).is_some() {
+        return Ok(", which runs main's now".to_string());
+    }
+    Ok(", which has no functions now".to_string())
 }
 
 fn no_functions(channel: &str) -> String {
@@ -561,8 +568,23 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn the_plan_says_what_a_channel_without_its_own_functions_runs() {
+        let server = MockServer::start().await;
+        reads(&server, "main", vec![not_found(), serving(SERVING)]).await;
+        let target = target(&server).await;
+
+        let plan = replacing(&target, "beta", None).await.unwrap();
+        assert_eq!(plan, ", which has no functions now");
+        let plan = replacing(&target, "beta", None).await.unwrap();
+        assert_eq!(plan, ", which runs main's now");
+        let plan = replacing(&target, "main", None).await.unwrap();
+        assert_eq!(plan, ", which has no functions now");
+    }
+
+    #[tokio::test]
     async fn a_folder_is_zipped_and_followed_until_its_own_deploy_serves() {
         let server = MockServer::start().await;
+        reads(&server, "main", vec![serving(SERVING)]).await;
         Mock::given(method("PUT"))
             .and(path(channel_path("beta", "bundle")))
             .and(header("content-type", "application/zip"))
@@ -692,6 +714,7 @@ mod tests {
             .await;
         reads(&server, "beta", vec![serving(NEW)]).await;
         reads(&server, "qa", vec![not_found()]).await;
+        reads(&server, "main", vec![not_found()]).await;
         let dir = config::use_test_dir();
         put(dir.path(), &[("functions.json", "{}")]);
         let target = target(&server).await;
