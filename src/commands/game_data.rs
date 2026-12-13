@@ -36,9 +36,10 @@ pub enum Command {
 
 #[derive(clap::Args)]
 pub struct GenerateArgs {
-    /// The bookmark whose deploy the code is generated from
-    #[arg(long, default_value = "production", value_parser = target::slug("bookmark"))]
-    bookmark: String,
+    /// The bookmark whose deploy the code is generated from. Default: the bookmark channel `main`
+    /// serves
+    #[arg(long, value_parser = target::slug("bookmark"))]
+    bookmark: Option<String>,
     /// The namespace of the generated code
     #[arg(long, default_value = "GameDefinitions")]
     namespace: String,
@@ -111,12 +112,20 @@ async fn fetch(target: &Target, args: &GenerateArgs) -> anyhow::Result<api::Game
         .target
         .to_possible_value()
         .expect("no target is skipped");
-    target
+    let client = target
         .client
-        .with_publishable_key(&key.key, refused.as_str())
+        .with_publishable_key(&key.key, refused.as_str());
+    let bookmark = match &args.bookmark {
+        Some(bookmark) => bookmark.clone(),
+        None => client
+            .served_bookmark(&target.app_id, "main")
+            .await
+            .map_err(|err| explain(err, args, &refused))?,
+    };
+    client
         .game_code(
             &target.app_id,
-            &args.bookmark,
+            &bookmark,
             code_target.get_name(),
             FORMAT,
             &args.namespace,
@@ -131,10 +140,15 @@ fn explain(err: anyhow::Error, args: &GenerateArgs, refused: &str) -> anyhow::Er
         return err;
     };
     match answer.code.as_deref() {
-        Some("not_found") => anyhow!(
-            "bookmark {} has no deploy yet, deploy the catalog to it first",
-            args.bookmark
-        ),
+        Some("not_found") => match &args.bookmark {
+            None => anyhow!(
+                "channel main serves no game data yet: deploy game data in the dashboard, or pass \
+                 `--bookmark <name>`"
+            ),
+            Some(bookmark) => anyhow!(
+                "bookmark {bookmark} has no deploy yet: deploy game data to it in the dashboard"
+            ),
+        },
         Some("names_clash") => {
             let clashes: String = answer
                 .extra
@@ -146,7 +160,7 @@ fn explain(err: anyhow::Error, args: &GenerateArgs, refused: &str) -> anyhow::Er
                 .map(|clash| format!("\n  {}", plain(clash)))
                 .collect();
             anyhow!(
-                "some names in the catalog become the same name in the code, rename one of each, \
+                "some names in the game data become the same name in the code, rename one of each, \
                  deploy, and generate again:{clashes}"
             )
         }
@@ -338,9 +352,13 @@ fn summary(args: &GenerateArgs, code: &api::GameCode, changes: &Changes) -> Stri
         return format!("The code of bookmark {bookmark} in {out} is up to date");
     }
     if args.check {
+        let named = args
+            .bookmark
+            .as_ref()
+            .map_or(String::new(), |name| format!(" --bookmark {name}"));
         return format!(
-            "The code in {out} isn't bookmark {bookmark}'s: run `toaba game-data generate` to \
-             update it"
+            "The code in {out} isn't bookmark {bookmark}'s: run `toaba game-data generate{named}` \
+             to update it"
         );
     }
     let done: Vec<String> = [
@@ -383,11 +401,12 @@ mod tests {
     use crate::testing::{self, put};
 
     const KEYS: &str = "/v1/iam/apps/app_a/publishable_keys";
-    const CODE: &str = "/v1/game_code/apps/app_a/bookmarks/production/code";
+    const CHANNEL: &str = "/v1/game_data/apps/app_a/channels/main";
+    const CODE: &str = "/v1/game_code/apps/app_a/bookmarks/live/code";
 
     fn args(out: &Path, check: bool) -> GenerateArgs {
         GenerateArgs {
-            bookmark: "production".into(),
+            bookmark: None,
             namespace: "GameDefinitions".into(),
             target: CodeTarget::Csharp,
             out: out.to_path_buf(),
@@ -401,13 +420,20 @@ mod tests {
             .map(|(path, content)| json!({ "path": path, "content": content }))
             .collect();
         ResponseTemplate::new(200).set_body_json(json!({ "data": {
-            "target": "csharp", "format": 1, "bookmark": "production",
+            "target": "csharp", "format": 1, "bookmark": "live",
             "definitions_sha256": "c41d", "files": files,
         }}))
     }
 
-    /// A server where app_a has an older and a newer key, and the newer reads `answer`.
+    /// A server where main serves bookmark live, and app_a's newer key reads `answer` from it.
     async fn serving(answer: ResponseTemplate) -> MockServer {
+        let channel = json!({ "data": { "bookmark": { "id": "live" } } });
+        served(ResponseTemplate::new(200).set_body_json(channel), answer).await
+    }
+
+    /// A server where app_a has an older and a newer key, and the newer reads `channel` for main
+    /// and `answer` for bookmark live.
+    async fn served(channel: ResponseTemplate, answer: ResponseTemplate) -> MockServer {
         let server = MockServer::start().await;
         Mock::given(method("GET"))
             .and(path(KEYS))
@@ -416,6 +442,12 @@ mod tests {
                 { "id": "k1", "key": "pk_old", "create_time": "2026-11-01T10:00:00Z" },
                 { "id": "k2", "key": "pk_new", "create_time": "2026-12-01T10:00:00Z" },
             ]})))
+            .mount(&server)
+            .await;
+        Mock::given(method("GET"))
+            .and(path(CHANNEL))
+            .and(header("apikey", "pk_new"))
+            .respond_with(channel)
             .mount(&server)
             .await;
         Mock::given(method("GET"))
@@ -458,12 +490,47 @@ mod tests {
         );
 
         let requests = server.received_requests().await.unwrap();
-        assert_eq!(requests.len(), 2);
+        assert_eq!(requests.len(), 3);
         for request in &requests {
             assert!(!request.url.as_str().contains("pk_"), "{}", request.url);
         }
-        assert_eq!(requests[1].url.path(), CODE);
-        assert!(!requests[1].headers.contains_key("authorization"));
+        assert_eq!(requests[1].url.path(), CHANNEL);
+        assert_eq!(requests[2].url.path(), CODE);
+        for request in &requests[1..] {
+            assert!(!request.headers.contains_key("authorization"));
+        }
+    }
+
+    #[tokio::test]
+    async fn a_named_bookmark_is_read_without_asking_main() {
+        let beta = "/v1/game_code/apps/app_a/bookmarks/beta/code";
+        let server = serving(code(&[])).await;
+        Mock::given(method("GET"))
+            .and(path(beta))
+            .and(header("apikey", "pk_new"))
+            .respond_with(code(&[("Hero.g.cs", "class Hero {}")]))
+            .mount(&server)
+            .await;
+        let dir = config::use_test_dir();
+        let check = GenerateArgs {
+            bookmark: Some("beta".into()),
+            ..args(dir.path(), true)
+        };
+
+        let (code, changes) = run_on(&server, &check).await.unwrap();
+        let asked: Vec<String> = server
+            .received_requests()
+            .await
+            .unwrap()
+            .iter()
+            .map(|request| request.url.path().to_string())
+            .collect();
+        assert_eq!(asked, [KEYS, beta]);
+        let summary = summary(&check, &code, &changes);
+        assert!(
+            summary.contains("`toaba game-data generate --bookmark beta`"),
+            "{summary}"
+        );
     }
 
     #[tokio::test]
@@ -585,6 +652,12 @@ mod tests {
         );
         assert!(out.join("Old.g.cs").exists());
 
+        let summary = summary(&check, &code, &changes);
+        assert!(
+            summary.contains("run `toaba game-data generate` to update it"),
+            "{summary}"
+        );
+
         let missing = dir.path().join("Missing");
         let (code, changes) = run_on(&server, &args(&missing, true)).await.unwrap();
         assert!(report(&args(&missing, true), &code, &changes, Output::Json).is_err());
@@ -595,7 +668,6 @@ mod tests {
     async fn refusals_name_what_to_fix() {
         let refused = |status: u16, body: Value| ResponseTemplate::new(status).set_body_json(body);
         let cases = [
-            (refused(404, json!({ "error": "not_found" })), "production"),
             (
                 refused(
                     400,
@@ -627,8 +699,37 @@ mod tests {
                 .unwrap();
             assert!(!err.is::<api::Error>());
             assert!(format!("{err:#}").contains(named), "{err:#}");
+            assert!(!format!("{err:#}").contains("catalog"), "{err:#}");
             assert!(!dir.path().exists());
         }
+
+        let server = served(
+            refused(404, json!({ "error": "not_found" })),
+            code(&[("Hero.g.cs", "class Hero {}")]),
+        )
+        .await;
+        let dir = config::use_test_dir();
+        let err = run_on(&server, &args(dir.path(), false))
+            .await
+            .err()
+            .unwrap();
+        assert_eq!(
+            err.to_string(),
+            "channel main serves no game data yet: deploy game data in the dashboard, or pass \
+             `--bookmark <name>`"
+        );
+        assert!(!dir.path().exists());
+
+        let server = serving(refused(404, json!({ "error": "not_found" }))).await;
+        let live = GenerateArgs {
+            bookmark: Some("live".into()),
+            ..args(dir.path(), false)
+        };
+        let err = run_on(&server, &live).await.err().unwrap();
+        assert_eq!(
+            err.to_string(),
+            "bookmark live has no deploy yet: deploy game data to it in the dashboard"
+        );
 
         let server = serving(refused(401, json!({ "error": "unauthenticated" }))).await;
         let dir = config::use_test_dir();
@@ -645,6 +746,37 @@ mod tests {
             .err()
             .unwrap();
         assert!(api::answered(&err, "service_unavailable"));
+    }
+
+    #[tokio::test]
+    async fn a_refused_channel_request_keeps_its_error() {
+        let dir = config::use_test_dir();
+        let answers = [
+            ResponseTemplate::new(401).set_body_json(json!({ "error": "unauthenticated" })),
+            ResponseTemplate::new(503).set_body_json(json!({ "error": "service_unavailable" })),
+            ResponseTemplate::new(200)
+                .set_body_json(json!({ "data": { "bookmark": { "id": "../live" } } })),
+        ];
+        let mut errors = Vec::new();
+        for answer in answers {
+            let server = served(answer, code(&[])).await;
+            let err = run_on(&server, &args(dir.path(), false))
+                .await
+                .err()
+                .unwrap();
+            assert!(!err.to_string().contains("serves no game data"), "{err}");
+            let asked = server.received_requests().await.unwrap();
+            assert!(asked.iter().all(|request| request.url.path() != CODE));
+            errors.push(err);
+        }
+        assert!(errors[0].is::<api::Refused>());
+        assert!(api::answered(&errors[1], "service_unavailable"));
+        assert!(
+            errors[2]
+                .to_string()
+                .contains("wasn't what the CLI expects")
+        );
+        assert!(!dir.path().exists());
     }
 
     #[tokio::test]
@@ -682,7 +814,7 @@ mod tests {
         assert_eq!(
             result(&generate, &code, &changes),
             json!({
-                "bookmark": "production",
+                "bookmark": "live",
                 "target": "csharp",
                 "format": 1,
                 "definitions_sha256": "c41d",

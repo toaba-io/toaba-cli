@@ -1,10 +1,22 @@
 //! The code generated from an app's game data, read with its publishable key as game clients read.
 
+use anyhow::bail;
 use serde::Deserialize;
 
 use super::{Client, Data};
+use crate::target::is_slug;
 
 impl Client {
+    /// The bookmark the channel serves.
+    pub async fn served_bookmark(&self, app_id: &str, channel: &str) -> anyhow::Result<String> {
+        let path = format!("/v1/game_data/apps/{app_id}/channels/{channel}");
+        let channel: Channel = self.get(&path).await?;
+        if !is_slug(&channel.bookmark.id) {
+            bail!("the API's answer to {path} wasn't what the CLI expects");
+        }
+        Ok(channel.bookmark.id)
+    }
+
     /// The code generated from the bookmark's deploy, for `target` in `format`, in `namespace`.
     pub async fn game_code(
         &self,
@@ -23,6 +35,16 @@ impl Client {
         ];
         Ok(self.get_whole::<Data<GameCode>>(&path, &query).await?.data)
     }
+}
+
+#[derive(Deserialize)]
+struct Channel {
+    bookmark: Bookmark,
+}
+
+#[derive(Deserialize)]
+struct Bookmark {
+    id: String,
 }
 
 /// The code generated from a bookmark's deploy.

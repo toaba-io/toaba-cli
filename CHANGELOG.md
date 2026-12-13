@@ -7,6 +7,7 @@
 - `toaba functions rollback` deploys a channel's previous functions again.
 - `toaba functions promote` deploys the functions serving one channel to another, `main` by default.
 - `toaba functions delete` removes a channel's functions, so its calls run `main`'s.
+- `toaba game-data generate` generates from the bookmark channel `main` serves when `--bookmark` isn't given, instead of one named `production`.
 
 ## 0.3.1
 
