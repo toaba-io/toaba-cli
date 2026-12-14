@@ -172,11 +172,15 @@ fn sha256(path: &Path, progress: &ProgressBar) -> anyhow::Result<String> {
         hasher.update(&buffer[..read]);
         progress.inc(read as u64);
     }
-    Ok(hasher
+    Ok(sha256_hex(hasher))
+}
+
+pub fn sha256_hex(hasher: Sha256) -> String {
+    hasher
         .finalize()
         .iter()
         .map(|byte| format!("{byte:02x}"))
-        .collect())
+        .collect()
 }
 
 /// How the local files differ from the remote ones, each a path and its content: a bucket's

@@ -10,7 +10,7 @@ use serde_json::json;
 use super::release::{CutRelease, cut_release, release_label, release_size};
 use super::sync::{FolderArgs, hash, require_within_limits, show_plan, upload, with_plan};
 use super::tag::LATEST;
-use crate::output::{self, Output, ago, few, print_json, table};
+use crate::output::{self, Output, ago, count, few, print_json, table};
 use crate::prompt::YesArg;
 use crate::target::{self, AppArg, Bucket, BucketRef, Target};
 use crate::{api, mirror, progress, theme};
@@ -388,11 +388,6 @@ pub(super) async fn close(args: CloseArgs, output: Output) -> anyhow::Result<()>
         print_json(&json!({ "bucket": name.to_string(), "deleted": deleted }))?;
     }
     Ok(())
-}
-
-/// `1 file`, `3 files`.
-fn count(n: u64, what: &str) -> String {
-    format!("{n} {what}{}", if n == 1 { "" } else { "s" })
 }
 
 /// The latest release of `from`, which a new branch starts from, and its files.

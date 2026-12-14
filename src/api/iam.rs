@@ -21,6 +21,16 @@ impl Client {
         self.get(&format!("/v1/iam/apps/{app_id}/publishable_keys"))
             .await
     }
+
+    pub async fn channels(&self, app_id: &str) -> anyhow::Result<Vec<Channel>> {
+        self.get(&format!("/v1/iam/apps/{app_id}/channels")).await
+    }
+}
+
+#[derive(Debug, Deserialize)]
+pub struct Channel {
+    #[serde(deserialize_with = "super::plain")]
+    pub name: String,
 }
 
 /// The fields of an access token that the CLI shows.

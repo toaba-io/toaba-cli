@@ -1,11 +1,15 @@
 //! How commands print their results: text for people, or JSON for scripts and agents. JSON goes
 //! to stdout alone; messages for people stay on stderr.
 
+use std::fmt::Display;
 use std::sync::atomic::AtomicBool;
+use std::time::Duration;
 
 use chrono::{DateTime, Utc};
 use indicatif::HumanBytes;
 use serde::Serialize;
+
+use crate::theme;
 
 /// Set while a command has cleaning up to do on Ctrl+C, which it then handles itself. Otherwise
 /// Ctrl+C stops the CLI at once.
@@ -131,6 +135,12 @@ pub fn listing(
 
 /// Prints a table on stdout: the headers, then the rows, each column as wide as its widest cell.
 pub fn table<const N: usize>(headers: [&str; N], rows: &[[String; N]]) {
+    for line in table_lines(headers, rows) {
+        println!("{line}");
+    }
+}
+
+pub fn table_lines<const N: usize>(headers: [&str; N], rows: &[[String; N]]) -> Vec<String> {
     let widths: [usize; N] =
         std::array::from_fn(|column| width(headers[column], rows.iter().map(|row| &row[column])));
     let line = |cells: [&str; N]| {
@@ -139,12 +149,73 @@ pub fn table<const N: usize>(headers: [&str; N], rows: &[[String; N]]) {
             .zip(&widths)
             .map(|(cell, width)| pad(cell, *width))
             .collect();
-        println!("{}", padded.join("  ").trim_end());
+        padded.join("  ").trim_end().to_string()
     };
-    line(headers);
-    for row in rows {
-        line(std::array::from_fn(|column| row[column].as_str()));
+    std::iter::once(line(headers))
+        .chain(
+            rows.iter()
+                .map(|row| line(std::array::from_fn(|column| row[column].as_str()))),
+        )
+        .collect()
+}
+
+pub const LABEL: usize = 11;
+
+pub const NESTED: usize = 2;
+
+pub const FIELD: usize = NESTED + LABEL;
+
+pub fn row(label: &str, value: impl Display) -> String {
+    format!("{}{value}", pad(label, LABEL))
+}
+
+pub fn field(label: &str, value: impl Display) -> String {
+    format!("{}{}", " ".repeat(NESTED), row(label, value))
+}
+
+pub fn mark(symbol: impl Display, label: &str, value: impl Display) -> String {
+    format!("{symbol} {}", row(label, value))
+}
+
+pub fn done(label: &str, value: impl Display) -> String {
+    mark(theme::accent().apply_to("✓"), label, value)
+}
+
+pub fn wrap(items: &[String], separator: &str, indent: usize, width: usize) -> String {
+    let room = width.saturating_sub(indent).max(20);
+    let fits = |line: &str, item: &str| {
+        console::measure_text_width(line)
+            + console::measure_text_width(separator)
+            + console::measure_text_width(item)
+            <= room
+    };
+    let lines = items.iter().fold(Vec::<String>::new(), |mut lines, item| {
+        match lines.last_mut() {
+            Some(line) if fits(line, item) => {
+                line.push_str(separator);
+                line.push_str(item);
+            }
+            Some(line) => {
+                line.push_str(separator.trim_end());
+                lines.push(item.clone());
+            }
+            None => lines.push(item.clone()),
+        }
+        lines
+    });
+    lines.join(&format!("\n{}", " ".repeat(indent)))
+}
+
+pub fn seconds(took: Duration) -> String {
+    match took.as_secs() {
+        0..60 => format!("{:.1}s", took.as_secs_f64()),
+        secs => format!("{}m {}s", secs / 60, secs % 60),
     }
+}
+
+/// `1 file`, `3 files`.
+pub fn count(n: u64, what: &str) -> String {
+    format!("{n} {what}{}", if n == 1 { "" } else { "s" })
 }
 
 /// `text` with spaces after it up to `width` terminal cells.

@@ -2,11 +2,11 @@
 
 ## 0.4.0
 
-- `toaba functions deploy` uploads a `dotnet publish` folder or zip to a channel, `main` by default, and waits until it serves.
-- `toaba functions status` shows the functions serving a channel, the ones before them, and a deploy that failed or is under way.
-- `toaba functions rollback` deploys a channel's previous functions again.
+- `toaba functions deploy --channel` builds a functions project with `dotnet publish`, or takes a folder `dotnet publish` wrote or a zip of it, deploys it to the channel, and waits until it is live. It lists the functions added and removed, times each step, and does nothing when the channel already serves the same build.
+- `toaba functions status` shows a row for each of the app's channels: the functions serving it, when they were deployed, its instances, and a deploy that failed or is under way. `--channel` shows one channel in detail, with the functions before them.
+- `toaba functions rollback --channel` deploys a channel's previous functions again.
 - `toaba functions promote` deploys the functions serving one channel to another, `main` by default.
-- `toaba functions delete` removes a channel's functions, so its calls run `main`'s.
+- `toaba functions delete --channel` removes a channel's functions, so its calls run `main`'s.
 - `toaba game-data generate` generates from the bookmark channel `main` serves when `--bookmark` isn't given, instead of one named `production`.
 
 ## 0.3.1

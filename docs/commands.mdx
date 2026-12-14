@@ -310,27 +310,29 @@ toaba game-data generate [OPTIONS]
 
 ## toaba functions deploy
 
-Upload functions and deploy them to a channel.
+Build functions and deploy them to a channel.
 
-PATH is the folder `dotnet publish` wrote, with functions.json at its root, or a zip of it. Waits until the functions serve; until then, and if they fail, the channel's calls run what they ran before.
+PATH is your functions project, a folder with one .csproj or the .csproj itself, which the CLI builds with `dotnet publish`. A folder `dotnet publish` wrote, with functions.json at its root, or a zip of it, is deployed as it is, for pipelines that build on their own. Waits until the functions serve; until then, and if they fail, the channel's calls run what they ran before.
 
 ```text
-toaba functions deploy [OPTIONS] <PATH>
+toaba functions deploy [OPTIONS] --channel <CHANNEL> [PATH]
 ```
 
 | Argument | Description |
 | --- | --- |
-| `<PATH>` | The `dotnet publish` folder, or a zip of it. |
+| `[PATH]` | The functions project, the folder `dotnet publish` wrote, or a zip of it [default: the current folder]. |
 
 | Option | Description |
 | --- | --- |
-| `--channel <CHANNEL>` | The channel. Default: `main`. |
+| `--channel <CHANNEL>` | The channel. |
 | `--app <APP>` | The app, by name or id [default: TOABA_APP, then the app in use]. Environment: `TOABA_APP`. |
 | `-y`, `--yes` | Go ahead without asking; needed where there's nobody to ask, as in CI. |
 
 ## toaba functions status
 
-Show the functions serving a channel, and the ones before them.
+Show the functions serving each channel, or one channel's in detail.
+
+Shows a row for each of the app's channels; --channel shows one channel's functions, the ones before them, and a deploy that failed or is under way.
 
 ```text
 toaba functions status [OPTIONS]
@@ -338,7 +340,7 @@ toaba functions status [OPTIONS]
 
 | Option | Description |
 | --- | --- |
-| `--channel <CHANNEL>` | The channel. Default: `main`. |
+| `--channel <CHANNEL>` | The channel to show in detail [default: every channel, in a table]. |
 | `--app <APP>` | The app, by name or id [default: TOABA_APP, then the app in use]. Environment: `TOABA_APP`. |
 
 ## toaba functions rollback
@@ -346,12 +348,12 @@ toaba functions status [OPTIONS]
 Deploy again the functions that served a channel before the ones serving it now.
 
 ```text
-toaba functions rollback [OPTIONS]
+toaba functions rollback [OPTIONS] --channel <CHANNEL>
 ```
 
 | Option | Description |
 | --- | --- |
-| `--channel <CHANNEL>` | The channel. Default: `main`. |
+| `--channel <CHANNEL>` | The channel. |
 | `--app <APP>` | The app, by name or id [default: TOABA_APP, then the app in use]. Environment: `TOABA_APP`. |
 | `-y`, `--yes` | Go ahead without asking; needed where there's nobody to ask, as in CI. |
 
@@ -380,11 +382,11 @@ Delete a channel's functions; its calls then run main's.
 Deleting main's leaves the app's other channels without functions, unless they have their own. Asks first, unless --yes is passed.
 
 ```text
-toaba functions delete [OPTIONS]
+toaba functions delete [OPTIONS] --channel <CHANNEL>
 ```
 
 | Option | Description |
 | --- | --- |
-| `--channel <CHANNEL>` | The channel. Default: `main`. |
+| `--channel <CHANNEL>` | The channel. |
 | `--app <APP>` | The app, by name or id [default: TOABA_APP, then the app in use]. Environment: `TOABA_APP`. |
 | `-y`, `--yes` | Go ahead without asking; needed where there's nobody to ask, as in CI. |

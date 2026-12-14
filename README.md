@@ -40,9 +40,10 @@ toaba assets sync ./build staging/android --release v1.4 --tag beta
 # Publish that release in production, and move the tag players download by
 toaba assets promote staging/android beta production/android --name v1.4 --tag live
 
-# Deploy the app's functions to the beta channel, then promote them to main
-toaba functions deploy ./Functions/bin/Release/net11.0/publish --channel beta
+# Build the functions project, deploy it to the beta channel, then promote it to main
+toaba functions deploy Functions --channel beta
 toaba functions promote beta
+toaba functions status          # what each channel serves
 ```
 
 Commands that change something show their plan and ask first; `--yes` skips the question, and

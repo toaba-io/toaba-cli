@@ -15,6 +15,10 @@ pub async fn target(server: &MockServer) -> Target {
     }
 }
 
+pub fn unstyled(text: &str) -> String {
+    console::strip_ansi_codes(text).into_owned()
+}
+
 /// Writes each file under `root`, with the folders it needs.
 pub fn put(root: &Path, files: &[(&str, &str)]) {
     for (path, content) in files {

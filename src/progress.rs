@@ -6,13 +6,13 @@ use std::time::Duration;
 
 use indicatif::{ProgressBar, ProgressStyle};
 
-use crate::theme;
+use crate::{output, theme};
 
 /// The line or bar on screen now, so a note can be printed above it rather than through it.
 static CURRENT: Mutex<Option<ProgressBar>> = Mutex::new(None);
 
 /// Starts the line, spinning beside `message`.
-pub fn start(message: &'static str) -> ProgressBar {
+pub fn start(message: impl Into<std::borrow::Cow<'static, str>>) -> ProgressBar {
     let line = ProgressBar::new_spinner()
         .with_style(spinner("{spinner} {msg}"))
         .with_message(message);
@@ -51,6 +51,30 @@ pub async fn during<T>(
         Err(_) => failed(&line, message.trim_end_matches('…')),
     }
     result
+}
+
+pub async fn timed<T>(
+    doing: &str,
+    what: &str,
+    work: impl Future<Output = anyhow::Result<T>>,
+    done: impl FnOnce(&T, &str) -> String,
+) -> anyhow::Result<T> {
+    let line = start(output::row(doing, what));
+    let result = work.await;
+    let took = theme::track()
+        .apply_to(format!("({})", output::seconds(line.elapsed())))
+        .to_string();
+    match &result {
+        Ok(value) => finish(&line, done(value, &took)),
+        Err(_) => failed(&line, &output::row(doing, format!("{what} {took}"))),
+    }
+    result
+}
+
+pub fn clear() {
+    if let Some(line) = &*CURRENT.lock().expect("no panics") {
+        line.finish_and_clear();
+    }
 }
 
 /// `template` with a Tangerine spinner.
