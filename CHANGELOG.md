@@ -2,12 +2,14 @@
 
 ## 0.4.0
 
-- `toaba functions deploy --channel` builds a functions project with `dotnet publish`, or takes a folder `dotnet publish` wrote or a zip of it, deploys it to the channel, and waits until it is live. It lists the functions added and removed, times each step, and does nothing when the channel already serves the same build.
-- `toaba functions status` shows a row for each of the app's channels: the functions serving it, when they were deployed, its instances, and a deploy that failed or is under way. `--channel` shows one channel in detail, with the functions before them.
-- `toaba functions rollback --channel` deploys a channel's previous functions again.
-- `toaba functions promote` deploys the functions serving one channel to another, `main` by default.
-- `toaba functions delete --channel` removes a channel's functions, so its calls run `main`'s.
-- `toaba game-data generate` generates from the bookmark channel `main` serves when `--bookmark` isn't given, instead of one named `production`.
+- `toaba functions deploy` builds a functions project itself and deploys it to a channel.
+- `toaba functions dev` deploys a project on every save and prints the channel's calls and logs.
+- `toaba functions logs` streams a channel's calls and log lines.
+- `toaba functions status` lists every channel; `--channel` shows one in detail.
+- `toaba functions rollback`, `promote` and `delete` manage a channel's functions.
+- `deploy`, `dev`, `logs`, `rollback` and `delete` require `--channel`.
+- `toaba game-data generate` defaults to the bookmark channel `main` serves.
+- A long-running command renews its login.
 
 ## 0.3.1
 

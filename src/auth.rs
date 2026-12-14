@@ -17,20 +17,31 @@ pub struct Credential {
 
 pub enum Source {
     Env,
-    Login { org_id: String, org_name: String },
+    Login {
+        org_id: String,
+        login: config::Login,
+    },
 }
 
 impl Credential {
     /// A client for the API with this token. A refusal says what to do about it, which depends on
     /// where the token came from.
     pub fn client(&self) -> anyhow::Result<api::Client> {
-        let refused = match &self.source {
-            Source::Env => "TOABA_TOKEN was refused: it's unknown, expired or revoked".to_string(),
-            Source::Login { org_name, .. } => {
-                format!("your login to {org_name} has ended, run `toaba login` again")
-            }
-        };
-        api::Client::new(&self.api_url, &self.token, refused)
+        match &self.source {
+            Source::Env => api::Client::new(
+                &self.api_url,
+                &self.token,
+                "TOABA_TOKEN was refused: it's unknown, expired or revoked",
+            ),
+            Source::Login { org_id, login } => api::Client::for_login(
+                org_id,
+                login.clone(),
+                format!(
+                    "your login to {} has ended, run `toaba login` again",
+                    login.org_name
+                ),
+            ),
+        }
     }
 
     /// The id of the token's org: the login's, or, for `TOABA_TOKEN`, the API's answer.
@@ -58,17 +69,14 @@ pub fn from_env() -> Option<Credential> {
 pub async fn for_login(org_id: String, login: config::Login) -> anyhow::Result<Credential> {
     let token = login_token(&org_id, &login).await?;
     Ok(Credential {
-        api_url: login.api_url,
+        api_url: login.api_url.clone(),
         token,
-        source: Source::Login {
-            org_id,
-            org_name: login.org_name,
-        },
+        source: Source::Login { org_id, login },
     })
 }
 
 /// The login's access token, renewed under the config lock when it's about to expire.
-async fn login_token(org_id: &str, login: &config::Login) -> anyhow::Result<String> {
+pub async fn login_token(org_id: &str, login: &config::Login) -> anyhow::Result<String> {
     let missing = || {
         format!(
             "the tokens of {} are missing, run `toaba login` again",
@@ -100,7 +108,7 @@ fn fresh(tokens: &config::Tokens) -> bool {
 #[cfg(test)]
 mod tests {
     use serde_json::json;
-    use wiremock::matchers::{body_string_contains, method, path};
+    use wiremock::matchers::{body_string_contains, header, method, path};
     use wiremock::{Mock, MockServer, ResponseTemplate};
 
     use super::*;
@@ -161,6 +169,43 @@ mod tests {
         // The renewed token is used from then on, with no second refresh.
         let again = for_login("org_a".into(), login).await.unwrap();
         assert_eq!(again.token, "toaba_oat_new");
+    }
+
+    #[tokio::test]
+    async fn a_client_renews_its_login_s_token_before_a_call_that_would_outlive_it() {
+        let server = MockServer::start().await;
+        Mock::given(method("POST"))
+            .and(path("/oauth/token"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+                "access_token": "toaba_oat_new",
+                "token_type": "Bearer",
+                "expires_in": 7200,
+                "refresh_token": "toaba_ort_new",
+            })))
+            .expect(1)
+            .mount(&server)
+            .await;
+        Mock::given(method("GET"))
+            .and(path("/v1/iam/orgs/org_a/apps"))
+            .and(header("authorization", "Bearer toaba_oat_new"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({ "data": [] })))
+            .expect(1)
+            .mount(&server)
+            .await;
+        let (_dir, login) = saved_login(&server.uri(), 60);
+        let client = for_login("org_a".into(), login)
+            .await
+            .unwrap()
+            .client()
+            .unwrap();
+        let tokens = config::tokens("org_a").unwrap().unwrap();
+        let ending = config::Tokens {
+            expire_time: Utc::now() + TimeDelta::minutes(2),
+            ..tokens
+        };
+        config::save_tokens("org_a", ending).unwrap();
+
+        assert!(client.apps("org_a").await.unwrap().is_empty());
     }
 
     #[tokio::test]

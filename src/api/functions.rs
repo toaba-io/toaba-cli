@@ -1,7 +1,7 @@
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 
-use super::{Client, answered};
+use super::{Client, answered, plain, plain_opt};
 
 impl Client {
     pub async fn upload_bundle(
@@ -39,6 +39,15 @@ impl Client {
             from_channel,
         };
         self.put(&path, &body).await
+    }
+
+    pub async fn functions_logs(
+        &self,
+        app_id: &str,
+        channel: &str,
+    ) -> anyhow::Result<reqwest::Response> {
+        self.open_stream(&format!("{}/logs", channel_path(app_id, channel)))
+            .await
     }
 
     pub async fn delete_functions_deployment(
@@ -102,4 +111,28 @@ pub struct FunctionsLimits {
     pub memory_bytes: u64,
     pub cpu_cores: f64,
     pub max_instances: u32,
+}
+
+#[derive(Debug, PartialEq, Deserialize, Serialize)]
+pub struct Call {
+    pub time: DateTime<Utc>,
+    #[serde(deserialize_with = "plain")]
+    pub request_id: String,
+    #[serde(deserialize_with = "plain_opt")]
+    pub function: Option<String>,
+    pub status: u16,
+    pub duration_ms: f64,
+    #[serde(deserialize_with = "plain_opt")]
+    pub error: Option<String>,
+}
+
+#[derive(Debug, PartialEq, Deserialize, Serialize)]
+pub struct Log {
+    pub time: DateTime<Utc>,
+    pub level: String,
+    pub message: String,
+    #[serde(deserialize_with = "plain_opt")]
+    pub function: Option<String>,
+    #[serde(default, deserialize_with = "plain_opt")]
+    pub request_id: Option<String>,
 }

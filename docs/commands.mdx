@@ -312,7 +312,7 @@ toaba game-data generate [OPTIONS]
 
 Build functions and deploy them to a channel.
 
-PATH is your functions project, a folder with one .csproj or the .csproj itself, which the CLI builds with `dotnet publish`. A folder `dotnet publish` wrote, with functions.json at its root, or a zip of it, is deployed as it is, for pipelines that build on their own. Waits until the functions serve; until then, and if they fail, the channel's calls run what they ran before.
+Waits until the functions are live. If they fail, the channel keeps running what it ran before.
 
 ```text
 toaba functions deploy [OPTIONS] --channel <CHANNEL> [PATH]
@@ -328,11 +328,29 @@ toaba functions deploy [OPTIONS] --channel <CHANNEL> [PATH]
 | `--app <APP>` | The app, by name or id [default: TOABA_APP, then the app in use]. Environment: `TOABA_APP`. |
 | `-y`, `--yes` | Go ahead without asking; needed where there's nobody to ask, as in CI. |
 
+## toaba functions dev
+
+Deploy a functions project on every save, with the channel's calls and logs.
+
+Runs until Ctrl+C. A failed build leaves the channel running what it ran before.
+
+```text
+toaba functions dev [OPTIONS] --channel <CHANNEL> [PATH]
+```
+
+| Argument | Description |
+| --- | --- |
+| `[PATH]` | The functions project: a folder with one .csproj, or the .csproj itself [default: the current folder]. |
+
+| Option | Description |
+| --- | --- |
+| `--channel <CHANNEL>` | The channel to deploy to. |
+| `--app <APP>` | The app, by name or id [default: TOABA_APP, then the app in use]. Environment: `TOABA_APP`. |
+| `-y`, `--yes` | Go ahead without asking; needed where there's nobody to ask, as in CI. |
+
 ## toaba functions status
 
 Show the functions serving each channel, or one channel's in detail.
-
-Shows a row for each of the app's channels; --channel shows one channel's functions, the ones before them, and a deploy that failed or is under way.
 
 ```text
 toaba functions status [OPTIONS]
@@ -341,6 +359,21 @@ toaba functions status [OPTIONS]
 | Option | Description |
 | --- | --- |
 | `--channel <CHANNEL>` | The channel to show in detail [default: every channel, in a table]. |
+| `--app <APP>` | The app, by name or id [default: TOABA_APP, then the app in use]. Environment: `TOABA_APP`. |
+
+## toaba functions logs
+
+Stream a channel's calls and logs as they happen.
+
+Runs until Ctrl+C. A channel without functions of its own shows main's.
+
+```text
+toaba functions logs [OPTIONS] --channel <CHANNEL>
+```
+
+| Option | Description |
+| --- | --- |
+| `--channel <CHANNEL>` | The channel. |
 | `--app <APP>` | The app, by name or id [default: TOABA_APP, then the app in use]. Environment: `TOABA_APP`. |
 
 ## toaba functions rollback
@@ -378,8 +411,6 @@ toaba functions promote [OPTIONS] <FROM>
 ## toaba functions delete
 
 Delete a channel's functions; its calls then run main's.
-
-Deleting main's leaves the app's other channels without functions, unless they have their own. Asks first, unless --yes is passed.
 
 ```text
 toaba functions delete [OPTIONS] --channel <CHANNEL>

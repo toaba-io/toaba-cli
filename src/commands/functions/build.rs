@@ -39,10 +39,7 @@ enum Source {
 pub async fn package(path: &Path) -> anyhow::Result<Bundle> {
     match source(path)? {
         Source::Project(project) => {
-            let name = project
-                .file_stem()
-                .map(|stem| plain(&stem.to_string_lossy()))
-                .unwrap_or_default();
+            let name = name(&project);
             progress::timed("Building", &name, built(&project, &name), |bundle, took| {
                 row(
                     "Built",
@@ -71,6 +68,21 @@ pub async fn package(path: &Path) -> anyhow::Result<Bundle> {
             Ok(bundle)
         }
     }
+}
+
+/// The project at `path`, or nothing for a build `dotnet publish` already wrote.
+pub fn project(path: &Path) -> anyhow::Result<Option<PathBuf>> {
+    Ok(match source(path)? {
+        Source::Project(project) => Some(project),
+        Source::Published(_) => None,
+    })
+}
+
+pub fn name(project: &Path) -> String {
+    project
+        .file_stem()
+        .map(|stem| plain(&stem.to_string_lossy()))
+        .unwrap_or_default()
 }
 
 fn source(path: &Path) -> anyhow::Result<Source> {
@@ -114,7 +126,7 @@ fn is_project(path: &Path) -> bool {
         && path.is_file()
 }
 
-async fn built(project: &Path, name: &str) -> anyhow::Result<Bundle> {
+pub async fn built(project: &Path, name: &str) -> anyhow::Result<Bundle> {
     let zip = build(project).await?;
     let functions = listed(&zip, project)?.with_context(|| {
         format!(
@@ -126,28 +138,35 @@ async fn built(project: &Path, name: &str) -> anyhow::Result<Bundle> {
 }
 
 async fn build(project: &Path) -> anyhow::Result<Vec<u8>> {
-    let out = Scratch::new()?;
+    let out = tempfile::Builder::new()
+        .prefix("toaba-functions-")
+        .tempdir()
+        .context("couldn't create a folder for the build")?;
     let mut command = tokio::process::Command::new("dotnet");
     command
         .arg("publish")
         .arg(project)
         .args(["--configuration", "Release", "--nologo", "--output"])
-        .arg(&out.0)
+        .arg(out.path())
         .kill_on_drop(true);
     CLEANS_UP_ON_CTRL_C.store(true, Ordering::Relaxed);
-    let ran = tokio::select! {
-        ran = command.output() => Some(ran),
+    let built = tokio::select! {
+        built = publish(command, out.path()) => Some(built),
         _ = tokio::signal::ctrl_c() => None,
     };
     CLEANS_UP_ON_CTRL_C.store(false, Ordering::Relaxed);
-    let Some(ran) = ran else {
+    let Some(built) = built else {
         drop(out);
         progress::clear();
         let _ = console::Term::stderr().show_cursor();
         eprintln!("Interrupted: the build stopped, and nothing was deployed");
         std::process::exit(130);
     };
-    let ran = match ran {
+    built
+}
+
+async fn publish(mut command: tokio::process::Command, out: &Path) -> anyhow::Result<Vec<u8>> {
+    let ran = match command.output().await {
         Err(err) if err.kind() == ErrorKind::NotFound => bail!(
             "building the project needs the .NET SDK, and `dotnet` is missing from PATH: \
              install the SDK from https://dotnet.microsoft.com/download"
@@ -155,12 +174,13 @@ async fn build(project: &Path) -> anyhow::Result<Vec<u8>> {
         ran => ran.context("couldn't run `dotnet publish`")?,
     };
     if !ran.status.success() {
-        bail!("the build failed:\n{}", build_errors(&ran));
+        return Err(anyhow!("{}", build_errors(&ran).join("\n")).context("the build failed"));
     }
-    zip_folder(&out.0)
+    let out = out.to_path_buf();
+    tokio::task::spawn_blocking(move || zip_folder(&out)).await?
 }
 
-fn build_errors(ran: &std::process::Output) -> String {
+fn build_errors(ran: &std::process::Output) -> Vec<String> {
     let text = [&ran.stdout[..], b"\n", &ran.stderr[..]].concat();
     let text = String::from_utf8_lossy(&text);
     let lines: Vec<&str> = text
@@ -188,29 +208,7 @@ fn build_errors(ran: &std::process::Output) -> String {
     } else {
         &errors[..]
     };
-    shown
-        .iter()
-        .map(|line| format!("    {}", plain(line)))
-        .collect::<Vec<_>>()
-        .join("\n")
-}
-
-struct Scratch(PathBuf);
-
-impl Scratch {
-    fn new() -> anyhow::Result<Self> {
-        let dir = std::env::temp_dir().join(format!("toaba-functions-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir)
-            .with_context(|| format!("couldn't create {}", dir.display()))?;
-        Ok(Self(dir))
-    }
-}
-
-impl Drop for Scratch {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.0);
-    }
+    shown.iter().map(|line| plain(line)).collect()
 }
 
 fn published(path: &Path) -> anyhow::Result<Vec<u8>> {
@@ -283,6 +281,8 @@ mod tests {
             source(&root.join("Functions")).unwrap(),
             Source::Project(project.clone())
         );
+        assert_eq!(super::project(&project).unwrap(), Some(project.clone()));
+        assert_eq!(super::project(&root.join("publish")).unwrap(), None);
         assert_eq!(source(&project).unwrap(), Source::Project(project.clone()));
         assert_eq!(
             source(&root.join("publish")).unwrap(),
@@ -314,13 +314,14 @@ mod tests {
             stdout: stdout.as_bytes().to_vec(),
             stderr: Vec::new(),
         };
-        assert_eq!(build_errors(&ran(&stdout)), format!("    {error}"));
+        assert_eq!(build_errors(&ran(&stdout)), [error]);
 
         let other: String = (1..=30).map(|n| format!("line {n}\n")).collect();
         let shown = build_errors(&ran(&other));
-        assert!(
-            shown.starts_with("    line 11\n") && shown.ends_with("line 30"),
-            "{shown}"
+        assert_eq!(shown.len(), 20);
+        assert_eq!(
+            (shown[0].as_str(), shown[19].as_str()),
+            ("line 11", "line 30")
         );
     }
 

@@ -1,6 +1,8 @@
 //! `toaba functions`: an app's functions, deployed to each of its channels.
 
 mod build;
+mod dev;
+mod logs;
 
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
@@ -14,13 +16,13 @@ use indicatif::HumanBytes;
 use serde_json::{Value, json};
 
 use crate::output::{
-    FIELD, LABEL, Output, ago, count, done, field, plain, print_json, row, table_lines, wrap,
+    FIELD, LABEL, Output, ago, count, done, field, lines, plain, print_json, row, table_lines, wrap,
 };
 use crate::prompt::YesArg;
 use crate::target::{self, AppArg, Target};
 use crate::{api, progress, theme};
 
-const POLL: Duration = Duration::from_secs(if cfg!(test) { 0 } else { 2 });
+const POLL: Duration = Duration::from_millis(if cfg!(test) { 0 } else { 500 });
 
 const WAIT: Duration = Duration::from_secs(10 * 60);
 
@@ -34,25 +36,24 @@ const NEVER: &str = "never deployed";
 pub enum Command {
     /// Build functions and deploy them to a channel
     ///
-    /// PATH is your functions project, a folder with one .csproj or the .csproj itself, which
-    /// the CLI builds with `dotnet publish`. A folder `dotnet publish` wrote, with functions.json
-    /// at its root, or a zip of it, is deployed as it is, for pipelines that build on their own.
-    /// Waits until the functions serve; until then, and if they fail, the channel's calls run
-    /// what they ran before.
+    /// Waits until the functions are live. If they fail, the channel keeps running what it ran
+    /// before.
     Deploy(DeployArgs),
-    /// Show the functions serving each channel, or one channel's in detail
+    /// Deploy a functions project on every save, with the channel's calls and logs
     ///
-    /// Shows a row for each of the app's channels; --channel shows one channel's functions, the
-    /// ones before them, and a deploy that failed or is under way.
+    /// Runs until Ctrl+C. A failed build leaves the channel running what it ran before.
+    Dev(DevArgs),
+    /// Show the functions serving each channel, or one channel's in detail
     Status(StatusArgs),
+    /// Stream a channel's calls and logs as they happen
+    ///
+    /// Runs until Ctrl+C. A channel without functions of its own shows main's.
+    Logs(LogsArgs),
     /// Deploy again the functions that served a channel before the ones serving it now
     Rollback(ChangeArgs),
     /// Deploy the functions serving one channel to another, main by default
     Promote(PromoteArgs),
     /// Delete a channel's functions; its calls then run main's
-    ///
-    /// Deleting main's leaves the app's other channels without functions, unless
-    /// they have their own. Asks first, unless --yes is passed.
     Delete(ChangeArgs),
 }
 
@@ -68,6 +69,29 @@ pub struct DeployArgs {
     app: AppArg,
     #[command(flatten)]
     yes: YesArg,
+}
+
+#[derive(clap::Args)]
+pub struct DevArgs {
+    /// The functions project: a folder with one .csproj, or the .csproj itself [default: the
+    /// current folder]
+    path: Option<PathBuf>,
+    /// The channel to deploy to
+    #[arg(long, value_parser = target::slug("channel"))]
+    channel: String,
+    #[command(flatten)]
+    app: AppArg,
+    #[command(flatten)]
+    yes: YesArg,
+}
+
+#[derive(clap::Args)]
+pub struct LogsArgs {
+    /// The channel
+    #[arg(long, value_parser = target::slug("channel"))]
+    channel: String,
+    #[command(flatten)]
+    app: AppArg,
 }
 
 #[derive(clap::Args)]
@@ -112,6 +136,25 @@ pub async fn run(command: Command, output: Output) -> anyhow::Result<()> {
             let target = target::app(args.app).await?;
             let path = args.path.as_deref().unwrap_or(Path::new("."));
             deploy(&target, path, &args.channel, &args.yes, output).await
+        }
+        Command::Dev(args) => {
+            if args.channel == "main" {
+                bail!(
+                    "channel main serves your players, so dev deploys to other channels: develop on \
+                     one, then move its functions to main with `toaba functions promote <channel>` \
+                     or `toaba functions deploy --channel main`"
+                );
+            }
+            args.yes.require(
+                "deploying on every save changes the channel's functions: pass --yes to go ahead",
+            )?;
+            let target = target::app(args.app).await?;
+            let path = args.path.as_deref().unwrap_or(Path::new("."));
+            dev::run(&target, path, &args.channel, &args.yes, output).await
+        }
+        Command::Logs(args) => {
+            let target = target::app(args.app).await?;
+            logs::run(&target, &args.channel, output).await
         }
         Command::Status(args) => {
             let target = target::app(args.app).await?;
@@ -175,26 +218,30 @@ async fn deploy(
     );
     plan(&rows, "Deploy?", yes)?;
     let size = HumanBytes(bundle.zip.len() as u64).to_string();
-    let upload = async {
-        target
-            .client
-            .upload_bundle(&target.app_id, channel, bundle.zip)
-            .await
-            .map_err(|err| {
-                if api::answered(&err, "not_found") {
-                    anyhow!(
-                        "channel {channel} does not exist: create it on the dashboard's Channels page"
-                    )
-                } else {
-                    err
-                }
-            })
-    };
-    let started = progress::timed("Uploading", &size, upload, |_, took| {
-        done("Uploaded", format!("{size} {took}"))
-    })
+    let started = progress::timed(
+        "Uploading",
+        &size,
+        upload(target, channel, bundle.zip),
+        |_, took| done("Uploaded", format!("{size} {took}")),
+    )
     .await?;
     follow(target, channel, &started.bundle_sha256, output).await
+}
+
+async fn upload(target: &Target, channel: &str, zip: Vec<u8>) -> anyhow::Result<api::Started> {
+    target
+        .client
+        .upload_bundle(&target.app_id, channel, zip)
+        .await
+        .map_err(|err| missing_channel(err, channel))
+}
+
+fn missing_channel(err: anyhow::Error, channel: &str) -> anyhow::Error {
+    if api::answered(&err, "not_found") {
+        anyhow!("channel {channel} does not exist: create it on the dashboard's Channels page")
+    } else {
+        err
+    }
 }
 
 async fn rollback(
@@ -591,17 +638,21 @@ fn failed(deployment: &api::Deployment) -> bool {
     deployment.state == "failed"
 }
 
+fn serving(runs: Runs) -> String {
+    match runs {
+        Runs::Own(serving) => deployed(serving),
+        Runs::Main(_) => RUNS_MAIN.to_string(),
+        Runs::Empty(phrase) => phrase.to_string(),
+    }
+}
+
 fn detail(
     channel: &str,
     own: Option<&api::FunctionsDeployment>,
     main: Option<&api::Deployment>,
     width: usize,
 ) -> Vec<String> {
-    let serving = match runs(channel, own, main) {
-        Runs::Own(serving) => deployed(serving),
-        Runs::Main(_) => RUNS_MAIN.to_string(),
-        Runs::Empty(phrase) => phrase.to_string(),
-    };
+    let serving = serving(runs(channel, own, main));
     let pending = own.and_then(latest).map(|(latest, text)| {
         if failed(latest) {
             field(
@@ -748,13 +799,6 @@ fn reason(deployment: &api::Deployment) -> &str {
     deployment.message.as_deref().unwrap_or("no reason given")
 }
 
-fn lines(text: &str, indent: usize) -> String {
-    text.lines()
-        .map(plain)
-        .collect::<Vec<_>>()
-        .join(&format!("\n{}", " ".repeat(indent)))
-}
-
 #[cfg(test)]
 mod tests {
     use std::io::Read as _;
@@ -768,7 +812,7 @@ mod tests {
     use crate::config;
     use crate::mirror;
     use crate::output::pad;
-    use crate::testing::{put, target, unstyled};
+    use crate::testing::{put, strings, target, unstyled};
 
     const SERVING: &str = "3f9a1c0b7e2d4a6f8b5c3e1d9a7f6b4c2e0d8a6f4b2c0e9d7a5f3b1c8e6d4a20";
     const PREVIOUS: &str = "a8e4c2f0d6b9a1e3c5f7d9b2a4c6e8f0a1b3c5d7e9f2a4b6c8d0e1f3a5b7c9d2";
@@ -842,10 +886,6 @@ mod tests {
         let zip = dir.join("bundle.zip");
         std::fs::write(&zip, build::zip_folder(&folder).unwrap()).unwrap();
         zip
-    }
-
-    fn strings(items: &[&str]) -> Vec<String> {
-        items.iter().map(ToString::to_string).collect()
     }
 
     fn parsed(deployment: Value) -> api::FunctionsDeployment {
@@ -1051,8 +1091,8 @@ mod tests {
     }
 
     #[test]
-    fn deploy_rollback_and_delete_name_their_channel() {
-        for command in ["deploy", "rollback", "delete"] {
+    fn commands_on_one_channel_name_it() {
+        for command in ["deploy", "dev", "logs", "rollback", "delete"] {
             let err = crate::Cli::try_parse_from(["toaba", "functions", command])
                 .err()
                 .unwrap();

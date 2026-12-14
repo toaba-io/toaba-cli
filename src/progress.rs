@@ -61,9 +61,7 @@ pub async fn timed<T>(
 ) -> anyhow::Result<T> {
     let line = start(output::row(doing, what));
     let result = work.await;
-    let took = theme::track()
-        .apply_to(format!("({})", output::seconds(line.elapsed())))
-        .to_string();
+    let took = output::took(line.elapsed());
     match &result {
         Ok(value) => finish(&line, done(value, &took)),
         Err(_) => failed(&line, &output::row(doing, format!("{what} {took}"))),

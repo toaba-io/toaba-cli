@@ -88,6 +88,13 @@ pub fn date(time: &DateTime<Utc>) -> String {
         .to_string()
 }
 
+/// A moment on the local clock, such as `12:04:52`.
+pub fn clock(time: &DateTime<Utc>) -> String {
+    time.with_timezone(&chrono::Local)
+        .format("%H:%M:%S")
+        .to_string()
+}
+
 /// How long ago `time` was, such as `3 hours ago`: it reads the same in any time zone. JSON keeps
 /// the exact time.
 pub fn ago(time: &DateTime<Utc>) -> String {
@@ -181,36 +188,53 @@ pub fn done(label: &str, value: impl Display) -> String {
     mark(theme::accent().apply_to("✓"), label, value)
 }
 
+/// `items` joined by `separator` and wrapped between items into lines of `width`, each after the
+/// first starting `indent` cells in.
 pub fn wrap(items: &[String], separator: &str, indent: usize, width: usize) -> String {
     let room = width.saturating_sub(indent).max(20);
-    let fits = |line: &str, item: &str| {
-        console::measure_text_width(line)
-            + console::measure_text_width(separator)
-            + console::measure_text_width(item)
-            <= room
-    };
-    let lines = items.iter().fold(Vec::<String>::new(), |mut lines, item| {
-        match lines.last_mut() {
-            Some(line) if fits(line, item) => {
-                line.push_str(separator);
-                line.push_str(item);
+    let last = items.len().saturating_sub(1);
+    let separated: Vec<String> = items
+        .iter()
+        .enumerate()
+        .map(|(n, item)| {
+            if n == last {
+                item.clone()
+            } else {
+                format!("{item}{separator}")
             }
-            Some(line) => {
-                line.push_str(separator.trim_end());
-                lines.push(item.clone());
-            }
-            None => lines.push(item.clone()),
-        }
-        lines
-    });
-    lines.join(&format!("\n{}", " ".repeat(indent)))
+        })
+        .collect();
+    let words: Vec<textwrap::core::Word> = separated
+        .iter()
+        .map(|item| textwrap::core::Word::from(item.as_str()))
+        .collect();
+    textwrap::wrap_algorithms::wrap_first_fit(&words, &[room as f64])
+        .iter()
+        .map(|line| {
+            let text: String = line
+                .iter()
+                .map(|word| format!("{}{}", word.word, word.whitespace))
+                .collect();
+            text.trim_end().to_string()
+        })
+        .collect::<Vec<_>>()
+        .join(&format!("\n{}", " ".repeat(indent)))
 }
 
-pub fn seconds(took: Duration) -> String {
-    match took.as_secs() {
-        0..60 => format!("{:.1}s", took.as_secs_f64()),
-        secs => format!("{}m {}s", secs / 60, secs % 60),
-    }
+/// Each line of `text` without control characters, the lines after the first `indent` cells in.
+pub fn lines(text: &str, indent: usize) -> String {
+    text.lines()
+        .map(plain)
+        .collect::<Vec<_>>()
+        .join(&format!("\n{}", " ".repeat(indent)))
+}
+
+/// How long a step took, to a tenth of a second, dim, such as `(11s 200ms)`.
+pub fn took(took: Duration) -> String {
+    let tenths = Duration::from_millis(((took.as_millis() + 50) / 100 * 100) as u64);
+    theme::track()
+        .apply_to(format!("({})", humantime::format_duration(tenths)))
+        .to_string()
 }
 
 /// `1 file`, `3 files`.
@@ -220,8 +244,7 @@ pub fn count(n: u64, what: &str) -> String {
 
 /// `text` with spaces after it up to `width` terminal cells.
 pub fn pad(text: &str, width: usize) -> String {
-    let missing = width.saturating_sub(console::measure_text_width(text));
-    format!("{text}{}", " ".repeat(missing))
+    console::pad_str(text, width, console::Alignment::Left, None).into_owned()
 }
 
 #[cfg(test)]
@@ -251,6 +274,15 @@ mod tests {
         assert_eq!(ago("2026-10-27T12:00:00Z"), "2 weeks ago");
         assert_eq!(ago("2026-10-01T12:00:00Z"), "1 month ago");
         assert_eq!(ago("2024-11-01T12:00:00Z"), "2 years ago");
+    }
+
+    #[test]
+    fn durations_read_to_a_tenth_of_a_second() {
+        let took =
+            |millis| console::strip_ansi_codes(&took(Duration::from_millis(millis))).into_owned();
+        assert_eq!(took(200), "(200ms)");
+        assert_eq!(took(11_234), "(11s 200ms)");
+        assert_eq!(took(90_000), "(1m 30s)");
     }
 
     #[test]

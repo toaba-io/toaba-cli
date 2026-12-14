@@ -76,6 +76,11 @@ pub struct Client {
 enum Credential {
     /// A token, in `Authorization: Bearer`.
     Token(String),
+    /// A login's token, renewed before each call that would outlive it.
+    Login {
+        org_id: String,
+        login: crate::config::Login,
+    },
     /// An app's publishable key, in `apikey`, as game clients send it.
     PublishableKey(String),
 }
@@ -86,6 +91,22 @@ impl Client {
             http: http()?,
             api_url: api_url.to_string(),
             credential: Credential::Token(token.to_string()),
+            refused: refused.into(),
+        })
+    }
+
+    pub fn for_login(
+        org_id: &str,
+        login: crate::config::Login,
+        refused: impl Into<String>,
+    ) -> anyhow::Result<Self> {
+        Ok(Self {
+            http: http()?,
+            api_url: login.api_url.clone(),
+            credential: Credential::Login {
+                org_id: org_id.to_string(),
+                login,
+            },
             refused: refused.into(),
         })
     }
@@ -152,12 +173,21 @@ impl Client {
 
     async fn put_zip<T: DeserializeOwned>(&self, path: &str, zip: Vec<u8>) -> anyhow::Result<T> {
         let request = self
-            .request(Method::PUT, path, &[])?
+            .request(Method::PUT, path, &[], "application/json")
+            .await?
             .header(CONTENT_TYPE, "application/zip")
             .timeout(UPLOAD_TIMEOUT)
             .body(zip);
         let response = self.dispatch(request, UPLOAD_TIMEOUT).await?;
         Ok(decode::<Data<T>>(response, path).await?.data)
+    }
+
+    async fn open_stream(&self, path: &str) -> anyhow::Result<Response> {
+        let request = self
+            .request(Method::GET, path, &[], "text/event-stream")
+            .await?
+            .timeout(Duration::MAX);
+        self.dispatch(request, TIMEOUT).await
     }
 
     /// `POST path` for something that must happen once, such as cutting a release. Sent again, up
@@ -236,7 +266,9 @@ impl Client {
         body: Option<&impl Serialize>,
         idempotency_key: Option<&str>,
     ) -> anyhow::Result<Response> {
-        let mut request = self.request(method, path, query)?;
+        let mut request = self
+            .request(method, path, query, "application/json")
+            .await?;
         if let Some(key) = idempotency_key {
             request = request.header("Idempotency-Key", key);
         }
@@ -246,19 +278,23 @@ impl Client {
         self.dispatch(request, TIMEOUT).await
     }
 
-    fn request(
+    async fn request(
         &self,
         method: Method,
         path: &str,
         query: &[(&str, &str)],
+        accept: &'static str,
     ) -> anyhow::Result<RequestBuilder> {
         let request = self
             .http
             .request(method, format!("{}{path}", self.api_url))
             .query(query)
-            .header(ACCEPT, "application/json");
+            .header(ACCEPT, accept);
         Ok(match &self.credential {
             Credential::Token(token) => request.bearer_auth(token),
+            Credential::Login { org_id, login } => {
+                request.bearer_auth(crate::auth::login_token(org_id, login).await?)
+            }
             Credential::PublishableKey(key) => {
                 let mut value = HeaderValue::from_str(key)
                     .context("the publishable key isn't a valid header value")?;
@@ -306,11 +342,7 @@ fn idempotency_key(path: &str) -> String {
     let nanos = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |since| since.as_nanos());
-    Sha256::digest(format!("{nanos}-{}-{path}", std::process::id()))
-        .iter()
-        .take(16)
-        .map(|byte| format!("{byte:02x}"))
-        .collect()
+    hex::encode(&Sha256::digest(format!("{nanos}-{}-{path}", std::process::id()))[..16])
 }
 
 #[derive(Deserialize)]

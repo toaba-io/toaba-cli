@@ -44,6 +44,10 @@ toaba assets promote staging/android beta production/android --name v1.4 --tag l
 toaba functions deploy Functions --channel beta
 toaba functions promote beta
 toaba functions status          # what each channel serves
+
+# While you work: deploy on every save, with the channel's calls and logs alongside
+toaba functions dev Functions --channel beta
+toaba functions logs --channel beta   # a channel's calls and logs as they happen
 ```
 
 Commands that change something show their plan and ask first; `--yes` skips the question, and
