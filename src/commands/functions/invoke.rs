@@ -233,7 +233,6 @@ fn show(text: &Text, body: &str, mut out: impl Write) -> anyhow::Result<()> {
 
 #[cfg(test)]
 mod tests {
-    use std::net::TcpListener;
     use std::time::Duration;
 
     use clap::Parser as _;
@@ -530,14 +529,9 @@ mod tests {
 
     #[tokio::test]
     async fn a_call_that_never_left_is_an_ordinary_error() {
-        let port = TcpListener::bind("127.0.0.1:0")
-            .unwrap()
-            .local_addr()
-            .unwrap()
-            .port();
-        let url = format!("http://127.0.0.1:{port}");
+        let url = "http://toaba.invalid";
         let target = Target {
-            client: api::Client::new(&url, "toaba_pat_test", "refused").unwrap(),
+            client: api::Client::new(url, "toaba_pat_test", "refused").unwrap(),
             app_id: "app_a".into(),
             app_name: "Space Shooter".into(),
         };
