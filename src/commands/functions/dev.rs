@@ -87,8 +87,9 @@ pub async fn run(
     })
     .map(|report| show(&report, name, channel, output));
     let listening = format!("listening on channel {channel}, Ctrl+C to stop");
-    let feed = logs::feed(&target.client, &target.app_id, channel)
-        .map(|feed| feed.and_then(|feed| logs::show(feed, channel, &listening, output)));
+    let idle = logs::idle(channel, channel);
+    let feed = logs::hinted(logs::feed(&target.client, &target.app_id, channel))
+        .map(|feed| feed.and_then(|feed| logs::show(feed, channel, &listening, &idle, output)));
     quiet(stream::select(feed, reports).try_collect().await)
 }
 

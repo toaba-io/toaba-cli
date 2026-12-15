@@ -20,6 +20,8 @@ use crate::{progress, theme};
 /// A ping arrives every 15 seconds, so a stream that has sent nothing by then is gone.
 const CONNECT: Duration = Duration::from_secs(20);
 
+const IDLE: Duration = Duration::from_secs(60);
+
 const BACKOFF: Duration = Duration::from_millis(if cfg!(test) { 0 } else { 1000 });
 
 pub const TIME: usize = 10;
@@ -40,6 +42,7 @@ pub enum Feed {
     Listening,
     Lost,
     Back,
+    Idle,
     Event(Event),
 }
 
@@ -64,8 +67,9 @@ pub async fn run(target: &Target, channel: &str, output: Output) -> anyhow::Resu
             "channel {channel} runs main's functions: listening on channel main, Ctrl+C to stop"
         )
     };
-    let shown = feed(&target.client, &target.app_id, streamed)
-        .try_for_each(|feed| ready(show(feed, streamed, &listening, output)))
+    let idle = idle(channel, streamed);
+    let shown = hinted(feed(&target.client, &target.app_id, streamed))
+        .try_for_each(|feed| ready(show(feed, streamed, &listening, &idle, output)))
         .await;
     quiet(shown)
 }
@@ -84,7 +88,25 @@ pub fn quiet(result: anyhow::Result<()>) -> anyhow::Result<()> {
     }
 }
 
-pub fn show(feed: Feed, channel: &str, listening: &str, output: Output) -> anyhow::Result<()> {
+pub fn idle(channel: &str, streamed: &str) -> String {
+    let channels = if channel == streamed {
+        channel.to_string()
+    } else {
+        format!("{channel} or {streamed}")
+    };
+    format!(
+        "no calls yet · calls show here when a player on channel {channels} calls a function; set \
+         a player's channel in the dashboard"
+    )
+}
+
+pub fn show(
+    feed: Feed,
+    channel: &str,
+    listening: &str,
+    idle: &str,
+    output: Output,
+) -> anyhow::Result<()> {
     let now = Utc::now();
     let tell = |text: &str| {
         progress::above(|| eprintln!("{}", note(&now, text)));
@@ -96,6 +118,7 @@ pub fn show(feed: Feed, channel: &str, listening: &str, output: Output) -> anyho
             "the connection to channel {channel} dropped, reconnecting…"
         )),
         Feed::Back => tell(&format!("connected again to channel {channel}")),
+        Feed::Idle => tell(idle),
         Feed::Event(event) => {
             let line = match output {
                 Output::Json => serde_json::to_string(&event)?,
@@ -117,6 +140,19 @@ pub fn feed<'a>(
 ) -> impl Stream<Item = anyhow::Result<Feed>> + 'a {
     stream::unfold(Link::Start, move |link| step(client, app_id, channel, link))
         .flat_map(stream::iter)
+}
+
+pub fn hinted<'a>(
+    feed: impl Stream<Item = anyhow::Result<Feed>> + 'a,
+) -> impl Stream<Item = anyhow::Result<Feed>> + 'a {
+    let idle = stream::once(tokio::time::sleep(IDLE)).map(|()| Ok(Feed::Idle));
+    stream::select(feed, idle)
+        .scan(false, |called, feed| {
+            *called |= matches!(feed, Ok(Feed::Event(Event::Call(_))));
+            let late = *called && matches!(feed, Ok(Feed::Idle));
+            ready(Some((!late).then_some(feed)))
+        })
+        .filter_map(ready)
 }
 
 async fn step(
@@ -414,6 +450,46 @@ mod tests {
         let closed = std::io::Error::from(ErrorKind::BrokenPipe);
         assert!(quiet(Err(closed.into())).is_ok());
         assert!(quiet(Err(anyhow!("other"))).is_err());
+    }
+
+    async fn hints(fed: Vec<Feed>, within: Duration) -> Vec<Feed> {
+        let fed = stream::iter(fed.into_iter().map(Ok)).chain(stream::pending());
+        hinted(fed)
+            .take_until(tokio::time::sleep(within))
+            .map(Result::unwrap)
+            .collect()
+            .await
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_stream_without_calls_gives_one_hint_after_a_minute() {
+        let logged = || Feed::Event(log("information", "ready"));
+        let fed = || vec![Feed::Listening, logged()];
+        let early = IDLE - Duration::from_secs(1);
+        assert_eq!(hints(fed(), early).await, [Feed::Listening, logged()]);
+        assert_eq!(
+            hints(fed(), IDLE * 10).await,
+            [Feed::Listening, logged(), Feed::Idle]
+        );
+        assert_eq!(
+            idle("dev", "dev"),
+            "no calls yet · calls show here when a player on channel dev calls a function; set a \
+             player's channel in the dashboard"
+        );
+        assert_eq!(
+            idle("qa", "main"),
+            "no calls yet · calls show here when a player on channel qa or main calls a function; \
+             set a player's channel in the dashboard"
+        );
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_stream_with_a_call_gives_no_hint() {
+        let called = || Feed::Event(call(Some("summon"), 200, None));
+        assert_eq!(
+            hints(vec![Feed::Listening, called()], IDLE * 10).await,
+            [Feed::Listening, called()]
+        );
     }
 
     fn logs_path(channel: &str) -> String {
