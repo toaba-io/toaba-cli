@@ -73,7 +73,6 @@ pub async fn run(
     let name = build::name(&project);
     let own = read(target, channel).await?;
     let main = running(target, channel, own.as_ref()).await?;
-    eprintln!();
     plan(
         &plan_rows(&name, &project, channel, own.as_ref(), main.as_ref()),
         &format!("Deploy to channel {channel} on every save?"),

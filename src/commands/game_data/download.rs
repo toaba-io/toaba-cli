@@ -70,7 +70,6 @@ pub async fn run(target: &Target, args: &Args, output: Output) -> anyhow::Result
         Ok((client, deploy))
     })
     .await?;
-    eprintln!();
     eprintln!("{}", deploy_row(&deploy));
     let synced = progress::timed(
         "Downloading",
@@ -97,16 +96,16 @@ async fn sync(
     let files = out.join(FILES);
     create(&files)?;
     let manifest = &deploy.manifest.sha256;
-    let manifest_bytes = fetch(client, app_id, &files, manifest).await?;
-    let named = named(&files.join(manifest))?;
     let present = mirror::scan(&files, &[])?;
     let names: Vec<String> = present.iter().map(|(name, _, _)| name.clone()).collect();
-    let verified = verified(
-        present
-            .into_iter()
-            .filter(|(name, _, _)| named.contains(name))
-            .collect(),
-    )?;
+    let manifest_kept = verified(&present, |name| name == manifest)?.contains(manifest);
+    let manifest_size = if manifest_kept {
+        None
+    } else {
+        Some(fetch(client, app_id, &files, manifest).await?)
+    };
+    let named = named(&files.join(manifest))?;
+    let verified = verified(&present, |name| named.contains(name))?;
     let plan = plan(manifest, &named, &names, &verified);
     let sizes: Vec<u64> = stream::iter(&plan.fetch)
         .map(|sha256| fetch(client, app_id, &files, sha256))
@@ -117,10 +116,11 @@ async fn sync(
         .iter()
         .try_for_each(|name| delete(&files.join(name)))?;
     write(&out.join(INDEX), &index(deploy)?)?;
+    let sizes: Vec<u64> = manifest_size.into_iter().chain(sizes).collect();
     Ok(Synced {
-        downloaded: 1 + sizes.len(),
-        bytes: manifest_bytes + sizes.iter().sum::<u64>(),
-        kept: plan.kept,
+        downloaded: sizes.len(),
+        bytes: sizes.iter().sum(),
+        kept: plan.kept + usize::from(manifest_kept),
         removed: plan.removed.len(),
     })
 }
@@ -176,7 +176,15 @@ fn named(manifest: &Path) -> anyhow::Result<BTreeSet<String>> {
     Ok(named)
 }
 
-fn verified(files: Vec<(String, PathBuf, u64)>) -> anyhow::Result<BTreeSet<String>> {
+fn verified(
+    present: &[(String, PathBuf, u64)],
+    wanted: impl Fn(&str) -> bool,
+) -> anyhow::Result<BTreeSet<String>> {
+    let files = present
+        .iter()
+        .filter(|(name, _, _)| wanted(name))
+        .cloned()
+        .collect();
     Ok(mirror::hash(files, &ProgressBar::hidden())?
         .into_iter()
         .filter(|file| file.path == file.sha256)
@@ -225,14 +233,17 @@ fn deploy_row(deploy: &GameDataBookmark) -> String {
 }
 
 fn downloaded(synced: &Synced, took: &str) -> String {
-    done(
-        "Downloaded",
-        format!(
-            "{}, {} {took}",
-            count(synced.downloaded as u64, "file"),
-            HumanBytes(synced.bytes)
+    match synced.downloaded {
+        0 => done("Up to date", took),
+        n => done(
+            "Downloaded",
+            format!(
+                "{}, {} {took}",
+                count(n as u64, "file"),
+                HumanBytes(synced.bytes)
+            ),
         ),
-    )
+    }
 }
 
 fn rows(synced: &Synced) -> Vec<String> {
@@ -447,7 +458,42 @@ mod tests {
         assert_eq!(fs::read_to_string(out.join("README.md")).unwrap(), "mine");
 
         let again = sync_on(&server, "main", &out).await.unwrap();
-        assert_eq!((again.downloaded, again.kept, again.removed), (1, 3, 0));
+        assert_eq!((again.downloaded, again.kept, again.removed), (0, 4, 0));
+    }
+
+    #[tokio::test]
+    async fn an_unchanged_deploy_fetches_nothing_and_a_damaged_manifest_is_fetched_again() {
+        let deploy = Deploy::of(&["part 0", "part 1", "part 2"]);
+        let server = serving(&deploy, "main").await;
+        let dir = config::use_test_dir();
+        let out = dir.path().join("TestData");
+        sync_on(&server, "main", &out).await.unwrap();
+        let fetched = || async {
+            server
+                .received_requests()
+                .await
+                .unwrap()
+                .iter()
+                .filter(|request| request.url.path().starts_with("/stored/"))
+                .count()
+        };
+        let before = fetched().await;
+
+        let again = sync_on(&server, "main", &out).await.unwrap();
+
+        assert_eq!((again.downloaded, again.kept, again.removed), (0, 5, 0));
+        assert_eq!(fetched().await, before);
+
+        let manifest = format!("files/{}", deploy.manifest);
+        put(&out, &[(manifest.as_str(), "damaged")]);
+        let repaired = sync_on(&server, "main", &out).await.unwrap();
+
+        assert_eq!(
+            (repaired.downloaded, repaired.kept, repaired.removed),
+            (1, 4, 0)
+        );
+        assert_eq!(fetched().await, before + 1);
+        assert_eq!(fs::read(out.join(&manifest)).unwrap(), deploy.files[0].1);
     }
 
     #[tokio::test]
@@ -542,6 +588,15 @@ mod tests {
             ..synced
         };
         assert!(rows(&fresh).is_empty());
+        let unchanged = Synced {
+            downloaded: 0,
+            bytes: 0,
+            ..synced
+        };
+        assert_eq!(
+            unstyled(&downloaded(&unchanged, "(0s)")),
+            "✓ Up to date (0s)"
+        );
         assert_eq!(
             result(&deploy, &synced),
             json!({

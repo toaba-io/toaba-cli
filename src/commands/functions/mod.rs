@@ -193,7 +193,6 @@ async fn deploy(
     yes: &YesArg,
     output: Output,
 ) -> anyhow::Result<()> {
-    eprintln!();
     let bundle = build::package(path).await?;
     let own = read(target, channel).await?;
     if serving_hash(own.as_ref()) == Some(bundle.sha256.as_str()) {
@@ -259,7 +258,6 @@ async fn rollback(
         .as_ref()
         .with_context(|| format!("channel {channel} has no earlier functions to roll back to"))?;
     let main = running(target, channel, Some(&own)).await?;
-    eprintln!();
     eprintln!("{}", row("Back to", deployed(previous)));
     let rows = plan_rows(
         channel,
@@ -295,7 +293,6 @@ async fn promote(
         .serving
         .as_ref()
         .with_context(|| format!("channel {from} has no functions serving yet"))?;
-    eprintln!();
     eprintln!(
         "{}",
         row(
@@ -714,7 +711,6 @@ async fn delete(
             } else {
                 "its calls run main's".to_string()
             };
-            eprintln!();
             eprintln!(
                 "{}",
                 row("Channel", format!("{}, {serving}", bold(channel)))

@@ -39,7 +39,7 @@ pub async fn run(output: Output) -> anyhow::Result<()> {
         eprintln!("Waiting for approval…");
     } else {
         line.suspend(|| {
-            eprintln!("\n{}", style("Log in to Toaba").bold().for_stderr());
+            eprintln!("{}", style("Log in to Toaba").bold().for_stderr());
             eprintln!(
                 "Your one-time code  {}",
                 theme::badge().apply_to(format!(" {} ", device.code()))
