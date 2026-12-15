@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.5.0
+
+- `toaba functions invoke` runs a function as a player and prints its answer and logs.
+- `toaba functions logs --since` shows a channel's past calls, and `--until` ends the range.
+- `toaba functions logs` and `dev` tag a developer's calls `manual`.
+- `toaba functions logs` says when a channel has had no calls yet.
+
 ## 0.4.1
 
 - No command's output starts with an empty line.
