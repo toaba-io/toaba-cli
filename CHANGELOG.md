@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.4.1
+
+- No command's output starts with an empty line.
+- `toaba game-data download` fetches nothing when the folder is up to date.
+
 ## 0.4.0
 
 - `toaba functions deploy` builds a functions project itself and deploys it to a channel.
