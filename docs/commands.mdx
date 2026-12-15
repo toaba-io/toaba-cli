@@ -381,9 +381,9 @@ toaba functions status [OPTIONS]
 
 ## toaba functions logs
 
-Stream a channel's calls and logs as they happen.
+Stream a channel's calls and logs as they happen, or show past ones.
 
-Runs until Ctrl+C. A channel without functions of its own shows main's.
+Runs until Ctrl+C. With --since it shows the stored calls from then on, up to the newest 500 of the last 30 days, and exits. A channel without functions of its own shows main's.
 
 ```text
 toaba functions logs [OPTIONS] --channel <CHANNEL>
@@ -392,6 +392,8 @@ toaba functions logs [OPTIONS] --channel <CHANNEL>
 | Option | Description |
 | --- | --- |
 | `--channel <CHANNEL>` | The channel. |
+| `--since <TIME>` | Show the stored calls since this long ago, such as 2h, or a time such as 2026-12-15T16:43:41Z, then exit. |
+| `--until <TIME>` | With --since, show only the calls before this long ago, such as 2h, or a time such as 2026-12-15T16:43:41Z. |
 | `--app <APP>` | The app, by name or id [default: TOABA_APP, then the app in use]. Environment: `TOABA_APP`. |
 
 ## toaba functions invoke

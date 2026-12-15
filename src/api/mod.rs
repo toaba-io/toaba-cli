@@ -187,9 +187,9 @@ impl Client {
         Ok(decode::<Data<T>>(response, path).await?.data)
     }
 
-    async fn open_stream(&self, path: &str) -> anyhow::Result<Response> {
+    async fn open_stream(&self, path: &str, query: &[(&str, &str)]) -> anyhow::Result<Response> {
         let request = self
-            .request(Method::GET, path, &[], "text/event-stream")
+            .request(Method::GET, path, query, "text/event-stream")
             .await?
             .timeout(Duration::MAX);
         self.dispatch(request, TIMEOUT).await

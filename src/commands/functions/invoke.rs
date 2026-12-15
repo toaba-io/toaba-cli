@@ -10,7 +10,7 @@ use serde_json::Value;
 use super::InvokeArgs;
 use super::logs::{Event, line, note, quiet};
 use crate::api::{self, Call, Log};
-use crate::output::{self, Output, Reported, Stdio, Unsettled, plain, printable};
+use crate::output::{self, Output, Reported, Stdio, Unsettled, clock, plain, printable};
 use crate::progress;
 use crate::target::Target;
 
@@ -184,7 +184,7 @@ fn text(answer: &api::FunctionInvocation, function: &str, now: &DateTime<Utc>) -
                     function: Some(function.clone()),
                     request_id: Some(answer.request_id.clone()),
                 });
-                line(&log, Stdio::Stderr)
+                line(&log, Stdio::Stderr, clock)
             })
             .collect(),
         None => vec![note(
@@ -194,7 +194,7 @@ fn text(answer: &api::FunctionInvocation, function: &str, now: &DateTime<Utc>) -
         )],
     };
     Text {
-        lines: [vec![line(&call, Stdio::Stderr)], logs].concat(),
+        lines: [vec![line(&call, Stdio::Stderr, clock)], logs].concat(),
         changed: answer.state_changed.as_ref().map(|lists| {
             let changed = format!("changed: {}", plain(&lists.join(", ")));
             note(now, &changed, Stdio::Stderr)

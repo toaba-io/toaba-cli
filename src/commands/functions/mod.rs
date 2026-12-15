@@ -48,9 +48,10 @@ pub enum Command {
     Dev(DevArgs),
     /// Show the functions serving each channel, or one channel's in detail
     Status(StatusArgs),
-    /// Stream a channel's calls and logs as they happen
+    /// Stream a channel's calls and logs as they happen, or show past ones
     ///
-    /// Runs until Ctrl+C. A channel without functions of its own shows main's.
+    /// Runs until Ctrl+C. With --since it shows the stored calls from then on, up to the newest 500
+    /// of the last 30 days, and exits. A channel without functions of its own shows main's.
     Logs(LogsArgs),
     /// Run a function as one of your players and print its answer and log lines
     ///
@@ -111,6 +112,14 @@ pub struct LogsArgs {
     /// The channel
     #[arg(long, value_parser = target::slug("channel"))]
     channel: String,
+    /// Show the stored calls since this long ago, such as 2h, or a time such as
+    /// 2026-12-15T16:43:41Z, then exit
+    #[arg(long, value_name = "TIME", value_parser = logs::when)]
+    since: Option<chrono::DateTime<chrono::Utc>>,
+    /// With --since, show only the calls before this long ago, such as 2h, or a time such as
+    /// 2026-12-15T16:43:41Z
+    #[arg(long, value_name = "TIME", requires = "since", value_parser = logs::when)]
+    until: Option<chrono::DateTime<chrono::Utc>>,
     #[command(flatten)]
     app: AppArg,
 }
@@ -202,7 +211,12 @@ pub async fn run(command: Command, output: Output) -> anyhow::Result<()> {
         }
         Command::Logs(args) => {
             let target = target::app(args.app).await?;
-            logs::run(&target, &args.channel, output).await
+            match args.since {
+                Some(since) => {
+                    logs::history(&target, &args.channel, since, args.until, output).await
+                }
+                None => logs::run(&target, &args.channel, output).await,
+            }
         }
         Command::Invoke(args) => {
             let stdin = std::io::stdin();
@@ -293,9 +307,32 @@ async fn upload(target: &Target, channel: &str, zip: Vec<u8>) -> anyhow::Result<
 
 fn missing_channel(err: anyhow::Error, channel: &str) -> anyhow::Error {
     if api::answered(&err, "not_found") {
-        anyhow!("channel {channel} does not exist: create it on the dashboard's Channels page")
+        unknown_channel(channel)
     } else {
         err
+    }
+}
+
+fn unknown_channel(channel: &str) -> anyhow::Error {
+    anyhow!("channel {channel} does not exist: create it on the dashboard's Channels page")
+}
+
+async fn serving_channel<'a>(target: &Target, channel: &'a str) -> anyhow::Result<&'a str> {
+    let own = read(target, channel).await?;
+    if channel == "main" || serving_hash(own.as_ref()).is_some() {
+        return Ok(channel);
+    }
+    let known = own.is_some()
+        || target
+            .client
+            .channels(&target.app_id)
+            .await?
+            .iter()
+            .any(|known| known.name == channel);
+    if known {
+        Ok("main")
+    } else {
+        Err(unknown_channel(channel))
     }
 }
 
@@ -938,6 +975,45 @@ mod tests {
 
     fn when() -> String {
         ago(&"2026-12-01T10:00:00Z".parse().unwrap())
+    }
+
+    #[tokio::test]
+    async fn a_channel_s_calls_come_from_main_until_it_serves_functions_of_its_own() {
+        let server = MockServer::start().await;
+        reads(&server, "beta", vec![serving(SERVING)]).await;
+        let failed = deploy_of(NEW, "failed", Some("Missing ScoreTable"));
+        reads(&server, "dev", vec![deployment(None, None, failed)]).await;
+        reads(&server, "qa", vec![not_found()]).await;
+        reads(&server, "gone", vec![not_found()]).await;
+        reads(&server, "main", vec![not_found()]).await;
+        Mock::given(method("GET"))
+            .and(path("/v1/iam/apps/app_a/channels"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+                "data": [{ "name": "main" }, { "name": "qa" }, { "name": "dev" }]
+            })))
+            .mount(&server)
+            .await;
+        let target = target(&server).await;
+
+        for (channel, served) in [
+            ("beta", "beta"),
+            ("dev", "main"),
+            ("qa", "main"),
+            ("main", "main"),
+        ] {
+            assert_eq!(
+                serving_channel(&target, channel).await.unwrap(),
+                served,
+                "{channel}"
+            );
+        }
+        assert_eq!(
+            serving_channel(&target, "gone")
+                .await
+                .unwrap_err()
+                .to_string(),
+            "channel gone does not exist: create it on the dashboard's Channels page"
+        );
     }
 
     #[tokio::test]

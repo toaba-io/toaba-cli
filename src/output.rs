@@ -172,6 +172,13 @@ pub fn clock(time: &DateTime<Utc>) -> String {
         .to_string()
 }
 
+/// A day and a moment on the local clock, such as `2026-12-15 12:04:52`.
+pub fn moment(time: &DateTime<Utc>) -> String {
+    time.with_timezone(&chrono::Local)
+        .format("%Y-%m-%d %H:%M:%S")
+        .to_string()
+}
+
 /// How long ago `time` was, such as `3 hours ago`: it reads the same in any time zone. JSON keeps
 /// the exact time.
 pub fn ago(time: &DateTime<Utc>) -> String {

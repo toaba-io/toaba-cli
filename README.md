@@ -48,6 +48,7 @@ toaba functions status          # what each channel serves
 # While you work: deploy on every save, with the channel's calls and logs alongside
 toaba functions dev Functions --channel beta
 toaba functions logs --channel beta   # a channel's calls and logs as they happen
+toaba functions logs --channel beta --since 2h   # the last two hours' calls, then exit
 
 # Run a function as a player: its answer on stdout, the call and its log lines on stderr
 toaba functions invoke level_up --player player_01jfc3x8kq2w7v9m4t6r5yzh0a --channel beta

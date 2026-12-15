@@ -1,6 +1,6 @@
 use std::time::Duration;
 
-use chrono::{DateTime, Utc};
+use chrono::{DateTime, SecondsFormat, Utc};
 use reqwest::Method;
 use serde::{Deserialize, Serialize};
 
@@ -55,7 +55,25 @@ impl Client {
         app_id: &str,
         channel: &str,
     ) -> anyhow::Result<reqwest::Response> {
-        self.open_stream(&format!("{}/logs", channel_path(app_id, channel)))
+        self.open_stream(&format!("{}/logs", channel_path(app_id, channel)), &[])
+            .await
+    }
+
+    pub async fn functions_history(
+        &self,
+        app_id: &str,
+        channel: &str,
+        since: &DateTime<Utc>,
+        until: Option<&DateTime<Utc>>,
+    ) -> anyhow::Result<reqwest::Response> {
+        let exact = |time: &DateTime<Utc>| time.to_rfc3339_opts(SecondsFormat::AutoSi, true);
+        let since = exact(since);
+        let until = until.map(exact);
+        let mut query = vec![("since", since.as_str())];
+        if let Some(until) = &until {
+            query.push(("until", until));
+        }
+        self.open_stream(&format!("{}/logs", channel_path(app_id, channel)), &query)
             .await
     }
 

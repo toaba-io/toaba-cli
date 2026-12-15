@@ -1,4 +1,5 @@
-//! `toaba functions logs`: a channel's calls, and the lines its functions log, as they happen.
+//! `toaba functions logs`: a channel's calls, and the lines its functions log, as they happen or
+//! from its stored history.
 
 use std::future::{Future, ready};
 use std::io::{ErrorKind, Write as _};
@@ -6,19 +7,21 @@ use std::time::Duration;
 
 use anyhow::{Context as _, anyhow};
 use backon::{ExponentialBuilder, Retryable as _};
-use chrono::{DateTime, Utc};
+use chrono::{DateTime, SecondsFormat, TimeDelta, Utc};
 use console::Style;
 use eventsource_stream::{EventStreamError, Eventsource as _};
 use futures_util::stream::{self, BoxStream, Stream, StreamExt, TryStreamExt};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 use crate::api::{self, Call, Log};
-use crate::output::{Output, Stdio, clock, lines, pad};
+use crate::output::{Output, Stdio, clock, lines, moment, pad};
 use crate::target::Target;
 use crate::{progress, theme};
 
 /// A ping arrives every 15 seconds, so a stream that has sent nothing by then is gone.
 const CONNECT: Duration = Duration::from_secs(20);
+
+const HISTORY: Duration = Duration::from_secs(60);
 
 const IDLE: Duration = Duration::from_secs(60);
 
@@ -28,13 +31,29 @@ pub const TIME: usize = 10;
 
 const NAME: usize = 16;
 
-const MESSAGE: usize = TIME + NAME + 3 + 3 + 3;
+const MESSAGE: usize = 2 + NAME + 3 + 3 + 3;
+
+type Stamp = fn(&DateTime<Utc>) -> String;
 
 #[derive(Debug, PartialEq, Serialize)]
 #[serde(tag = "event", rename_all = "lowercase")]
 pub enum Event {
     Call(Call),
     Log(Log),
+}
+
+#[derive(Debug, PartialEq, Serialize)]
+#[serde(tag = "event", rename_all = "lowercase")]
+enum Stored {
+    Truncated(Truncated),
+    #[serde(untagged)]
+    Event(Event),
+}
+
+#[derive(Debug, PartialEq, Deserialize, Serialize)]
+pub struct Truncated {
+    pub limit: u64,
+    pub until: DateTime<Utc>,
 }
 
 #[derive(Debug, PartialEq)]
@@ -58,8 +77,7 @@ enum Link {
 }
 
 pub async fn run(target: &Target, channel: &str, output: Output) -> anyhow::Result<()> {
-    let own = super::read(target, channel).await?;
-    let streamed = if own.is_some() { channel } else { "main" };
+    let streamed = super::serving_channel(target, channel).await?;
     let listening = if streamed == channel {
         format!("listening on channel {channel}, Ctrl+C to stop")
     } else {
@@ -72,6 +90,115 @@ pub async fn run(target: &Target, channel: &str, output: Output) -> anyhow::Resu
         .try_for_each(|feed| ready(show(feed, streamed, &listening, &idle, output)))
         .await;
     quiet(shown)
+}
+
+pub async fn history(
+    target: &Target,
+    channel: &str,
+    since: DateTime<Utc>,
+    until: Option<DateTime<Utc>>,
+    output: Output,
+) -> anyhow::Result<()> {
+    let streamed = super::serving_channel(target, channel).await?;
+    if streamed != channel {
+        progress::note(&format!(
+            "channel {channel} runs main's functions: showing channel main's calls"
+        ));
+    }
+    let shown = stored(
+        &target.client,
+        &target.app_id,
+        streamed,
+        &since,
+        until.as_ref(),
+    )
+    .await?
+    .try_fold((0, None), |(calls, cut), stored| {
+        let calls = calls + usize::from(matches!(stored, Stored::Event(_)));
+        ready(keep(stored, output).map(|held| (calls, held.or(cut))))
+    })
+    .await
+    .map(|(calls, cut)| {
+        if calls == 0 {
+            progress::note(&format!("no calls on channel {streamed} in that time"));
+        }
+        if let Some(cut) = cut {
+            progress::note(&truncation(&cut, &since));
+        }
+    });
+    quiet(shown)
+}
+
+pub fn when(text: &str) -> Result<DateTime<Utc>, String> {
+    DateTime::parse_from_rfc3339(text)
+        .map(|time| time.to_utc())
+        .ok()
+        .or_else(|| {
+            humantime::parse_duration(text)
+                .ok()
+                .and_then(|span| TimeDelta::from_std(span).ok())
+                .and_then(|span| Utc::now().checked_sub_signed(span))
+        })
+        .ok_or_else(|| "a duration such as 2h, or a time such as 2026-12-15T16:43:41Z".into())
+}
+
+async fn stored(
+    client: &api::Client,
+    app_id: &str,
+    channel: &str,
+    since: &DateTime<Utc>,
+    until: Option<&DateTime<Utc>>,
+) -> anyhow::Result<impl Stream<Item = anyhow::Result<Stored>> + use<>> {
+    let response = tokio::time::timeout(
+        HISTORY,
+        client.functions_history(app_id, channel, since, until),
+    )
+    .await
+    .unwrap_or_else(|_| {
+        Err(anyhow!(
+            "the channel's stored calls didn't arrive within {} seconds",
+            HISTORY.as_secs()
+        ))
+    })
+    .map_err(|err| unread(err, channel))?;
+    Ok(response
+        .bytes_stream()
+        .eventsource()
+        .map_err(|err| anyhow::Error::new(err).context("the channel's calls stopped arriving"))
+        .try_filter_map(|message| {
+            ready(Ok(match message.event.as_str() {
+                "truncated" => serde_json::from_str(&message.data)
+                    .ok()
+                    .map(Stored::Truncated),
+                _ => decode(&message).map(Stored::Event),
+            }))
+        }))
+}
+
+fn keep(stored: Stored, output: Output) -> anyhow::Result<Option<Truncated>> {
+    match (stored, output) {
+        (Stored::Truncated(cut), Output::Text) => Ok(Some(cut)),
+        (Stored::Event(event), output) => print(&event, output, moment).map(|()| None),
+        (stored, Output::Json) => json(&stored).map(|()| None),
+    }
+}
+
+fn truncation(cut: &Truncated, since: &DateTime<Utc>) -> String {
+    format!(
+        "only the newest {} calls are shown: run again with --since {} --until {} to see the ones \
+         before",
+        cut.limit,
+        since.to_rfc3339_opts(SecondsFormat::AutoSi, true),
+        cut.until.to_rfc3339_opts(SecondsFormat::AutoSi, true)
+    )
+}
+
+fn unread(err: anyhow::Error, channel: &str) -> anyhow::Error {
+    if api::answered(&err, "service_unavailable") {
+        anyhow!("Toaba can't read the channel's stored calls right now, try again shortly")
+    } else {
+        explain(err, channel)
+    }
 }
 
 /// A closed stdout, such as `| head -1` once it has its line, ends the command as done.
@@ -119,14 +246,20 @@ pub fn show(
         )),
         Feed::Back => tell(&format!("connected again to channel {channel}")),
         Feed::Idle => tell(idle),
-        Feed::Event(event) => {
-            let line = match output {
-                Output::Json => serde_json::to_string(&event)?,
-                Output::Text => line(&event, Stdio::Stdout),
-            };
-            Ok(progress::above(|| out(&line))?)
-        }
+        Feed::Event(event) => print(&event, output, clock),
     }
+}
+
+fn print(event: &Event, output: Output, stamp: Stamp) -> anyhow::Result<()> {
+    match output {
+        Output::Json => json(event),
+        Output::Text => Ok(progress::above(|| out(&line(event, Stdio::Stdout, stamp)))?),
+    }
+}
+
+fn json(value: &impl Serialize) -> anyhow::Result<()> {
+    let json = serde_json::to_string(value)?;
+    Ok(progress::above(|| out(&json))?)
 }
 
 pub fn out(line: &str) -> std::io::Result<()> {
@@ -259,7 +392,7 @@ pub fn note(time: &DateTime<Utc>, text: &str, stream: Stdio) -> String {
         .to_string()
 }
 
-pub fn line(event: &Event, stream: Stdio) -> String {
+pub fn line(event: &Event, stream: Stdio, stamp: Stamp) -> String {
     match event {
         Event::Call(call) => {
             let error = call
@@ -273,7 +406,7 @@ pub fn line(event: &Event, stream: Stdio) -> String {
             };
             format!(
                 "{}{}   {:.0} ms{error}{manual}",
-                lead(&call.time, call.function.as_deref(), stream),
+                lead(&stamp(&call.time), call.function.as_deref(), stream),
                 status(call.status, stream),
                 call.duration_ms
             )
@@ -287,23 +420,24 @@ pub fn line(event: &Event, stream: Stdio) -> String {
                 _ => String::new(),
             };
             let mark = stream.on(theme::track()).apply_to("›").to_string();
+            let at = stamp(&log.time);
             format!(
                 "{}{}   {level}{}",
-                lead(&log.time, log.function.as_deref(), stream),
+                lead(&at, log.function.as_deref(), stream),
                 pad(&mark, 3),
-                lines(log.message.trim_end(), MESSAGE)
+                lines(log.message.trim_end(), at.len() + MESSAGE)
             )
         }
     }
 }
 
-fn lead(time: &DateTime<Utc>, function: Option<&str>, stream: Stdio) -> String {
+fn lead(at: &str, function: Option<&str>, stream: Stdio) -> String {
     let name = stream
         .on(Style::new().bold())
         .apply_to(function.unwrap_or_default());
     format!(
         "{}  {}   ",
-        stream.on(theme::track()).apply_to(clock(time)),
+        stream.on(theme::track()).apply_to(at),
         pad(&name.to_string(), NAME)
     )
 }
@@ -319,8 +453,9 @@ fn status(status: u16, stream: Stdio) -> String {
 
 #[cfg(test)]
 mod tests {
+    use clap::Parser as _;
     use serde_json::json;
-    use wiremock::matchers::{header, method, path};
+    use wiremock::matchers::{header, method, path, query_param_is_missing};
     use wiremock::{Mock, MockServer, ResponseTemplate};
 
     use super::*;
@@ -394,7 +529,7 @@ mod tests {
     #[test]
     fn calls_show_their_status_duration_and_error() {
         let at = clock(&time("2026-12-14T12:05:10Z"));
-        let line = |event: &Event| unstyled(&line(event, Stdio::Stdout));
+        let line = |event: &Event| unstyled(&line(event, Stdio::Stdout, clock));
         assert_eq!(
             line(&call(Some("summon"), 200, None)),
             format!("{at}  summon             200   12 ms")
@@ -424,7 +559,7 @@ mod tests {
     #[test]
     fn logs_carry_a_mark_a_level_from_warning_up_and_indent_their_other_lines() {
         let at = clock(&time("2026-12-14T12:05:10Z"));
-        let line = |event: &Event| unstyled(&line(event, Stdio::Stdout));
+        let line = |event: &Event| unstyled(&line(event, Stdio::Stdout, clock));
         assert_eq!(
             line(&log("information", "gold below cost")),
             format!("{at}  level_up           ›     gold below cost")
@@ -433,7 +568,7 @@ mod tests {
             line(&log("warning", "gold below cost")),
             format!("{at}  level_up           ›     warning  gold below cost")
         );
-        let indent = " ".repeat(MESSAGE);
+        let indent = " ".repeat(35);
         assert_eq!(
             line(&log(
                 "critical",
@@ -443,6 +578,22 @@ mod tests {
                 "{at}  level_up           ›     critical  Unhandled exception.\n{indent}   at \
                  Units.LevelUp()\n{indent}\u{fffd}[2J"
             )
+        );
+    }
+
+    #[test]
+    fn history_lines_carry_the_date_and_keep_their_columns() {
+        let at = moment(&time("2026-12-14T12:05:10Z"));
+        assert_eq!(at.len(), "2026-12-14 12:05:10".len());
+        let line = |event: &Event| unstyled(&line(event, Stdio::Stdout, moment));
+        assert_eq!(
+            line(&call(Some("summon"), 200, None)),
+            format!("{at}  summon             200   12 ms")
+        );
+        let indent = " ".repeat(46);
+        assert_eq!(
+            line(&log("warning", "gold below cost\nretrying")),
+            format!("{at}  level_up           ›     warning  gold below cost\n{indent}retrying")
         );
     }
 
@@ -546,6 +697,7 @@ mod tests {
             Mock::given(method("GET"))
                 .and(path(logs_path("beta")))
                 .and(header("accept", "text/event-stream"))
+                .and(query_param_is_missing("since"))
                 .respond_with(answer)
                 .up_to_n_times(1)
                 .mount(&server)
@@ -603,5 +755,198 @@ mod tests {
         );
         assert_eq!(ended("beta").await, "the token was refused");
         assert!(ended("dev").await.contains("log streams"));
+    }
+
+    fn query(request: &wiremock::Request, key: &str) -> Option<String> {
+        request
+            .url
+            .query_pairs()
+            .find(|(asked, _)| asked == key)
+            .map(|(_, value)| value.into_owned())
+    }
+
+    const SINCE: &str = "2026-12-15T14:43:41.500Z";
+    const UNTIL: &str = "2026-12-15T16:43:41.623743Z";
+
+    async fn history_of(server: &MockServer, answer: ResponseTemplate) {
+        Mock::given(method("GET"))
+            .and(path(logs_path("beta")))
+            .and(header("accept", "text/event-stream"))
+            .respond_with(answer)
+            .mount(server)
+            .await;
+    }
+
+    async fn stored_in(
+        server: &MockServer,
+        until: Option<DateTime<Utc>>,
+    ) -> anyhow::Result<Vec<Stored>> {
+        let target = target(server).await;
+        stored(
+            &target.client,
+            "app_a",
+            "beta",
+            &time(SINCE),
+            until.as_ref(),
+        )
+        .await?
+        .try_collect()
+        .await
+    }
+
+    #[test]
+    fn since_and_until_take_a_span_ago_or_a_time() {
+        let back = Utc::now() - when("2h").unwrap();
+        assert!(
+            (back - TimeDelta::hours(2)).abs() < TimeDelta::seconds(5),
+            "{back}"
+        );
+        assert_eq!(when(UNTIL).unwrap(), time(UNTIL));
+        assert_eq!(
+            when("2026-12-15T17:43:41+01:00").unwrap(),
+            time("2026-12-15T16:43:41Z")
+        );
+        for refused in ["soon", "", "-2h", "1000000000y", "2026-12-15"] {
+            assert_eq!(
+                when(refused).unwrap_err(),
+                "a duration such as 2h, or a time such as 2026-12-15T16:43:41Z",
+                "{refused}"
+            );
+        }
+    }
+
+    #[test]
+    fn until_needs_since() {
+        let alone = crate::Cli::try_parse_from([
+            "toaba",
+            "functions",
+            "logs",
+            "--channel",
+            "dev",
+            "--until",
+            UNTIL,
+        ])
+        .err()
+        .unwrap()
+        .to_string();
+        assert!(alone.contains("--since <TIME>"), "{alone}");
+    }
+
+    #[tokio::test]
+    async fn history_asks_since_and_until_and_ends_with_the_answer() {
+        let server = MockServer::start().await;
+        let truncated = format!(r#"{{"limit":500,"until":"{UNTIL}"}}"#);
+        history_of(
+            &server,
+            stream_of(&format!(
+                "event: truncated\ndata: {truncated}\n\nevent: call\ndata: {CALL}\n\n\
+                 event: log\ndata: {LOG}\n\nevent: call\ndata: {}\n\n",
+                CALL.replace("summon", "level_up")
+            )),
+        )
+        .await;
+
+        let stored = stored_in(&server, Some(time(UNTIL))).await.unwrap();
+        let shown: Vec<String> = stored
+            .iter()
+            .map(|stored| match stored {
+                Stored::Event(Event::Call(call)) => {
+                    format!("call {}", call.function.as_deref().unwrap())
+                }
+                Stored::Event(Event::Log(log)) => format!("log {}", log.message),
+                Stored::Truncated(cut) => format!("truncated {} {}", cut.limit, cut.until),
+            })
+            .collect();
+        assert_eq!(
+            shown,
+            [
+                "truncated 500 2026-12-15 16:43:41.623743 UTC",
+                "call summon",
+                "log pulled unit_017",
+                "call level_up"
+            ]
+        );
+        let asked = server.received_requests().await.unwrap();
+        assert_eq!(asked.len(), 1);
+        assert_eq!(query(&asked[0], "since").as_deref(), Some(SINCE));
+        assert_eq!(query(&asked[0], "until").as_deref(), Some(UNTIL));
+    }
+
+    #[test]
+    fn a_truncated_history_names_the_run_that_shows_the_ones_before() {
+        let cut = Truncated {
+            limit: 500,
+            until: time(UNTIL),
+        };
+        assert_eq!(
+            truncation(&cut, &time(SINCE)),
+            format!(
+                "only the newest 500 calls are shown: run again with --since {SINCE} --until \
+                 {UNTIL} to see the ones before"
+            )
+        );
+        assert_eq!(
+            serde_json::to_string(&Stored::Truncated(cut)).unwrap(),
+            format!(r#"{{"event":"truncated","limit":500,"until":"{UNTIL}"}}"#)
+        );
+        let call = Stored::Event(serde_json::from_str(CALL).map(Event::Call).unwrap());
+        assert_eq!(serde_json::to_value(&call).unwrap()["event"], "call");
+    }
+
+    #[tokio::test]
+    async fn an_empty_history_ends() {
+        let server = MockServer::start().await;
+        Mock::given(method("GET"))
+            .and(path("/v1/functions/apps/app_a/channels/beta/deployment"))
+            .respond_with(ResponseTemplate::new(404).set_body_json(json!({ "error": "not_found" })))
+            .mount(&server)
+            .await;
+        Mock::given(method("GET"))
+            .and(path("/v1/iam/apps/app_a/channels"))
+            .respond_with(
+                ResponseTemplate::new(200).set_body_json(json!({ "data": [{ "name": "beta" }] })),
+            )
+            .mount(&server)
+            .await;
+        Mock::given(method("GET"))
+            .and(path(logs_path("main")))
+            .and(query_param_is_missing("until"))
+            .respond_with(stream_of(": ping\n\n"))
+            .expect(2)
+            .mount(&server)
+            .await;
+
+        let target = target(&server).await;
+        for output in [Output::Text, Output::Json] {
+            history(&target, "beta", time(SINCE), None, output)
+                .await
+                .unwrap();
+        }
+    }
+
+    #[tokio::test]
+    async fn a_refused_until_or_an_unreadable_history_fails_once() {
+        let server = MockServer::start().await;
+        let refused = ResponseTemplate::new(400).set_body_json(json!({
+            "error": "validation_failed",
+            "errors": { "until": ["must be an RFC 3339 time"] }
+        }));
+        history_of(&server, refused).await;
+        let err = stored_in(&server, Some(time(UNTIL))).await.unwrap_err();
+        assert_eq!(
+            format!("{err:#}"),
+            "the API didn't accept it: until must be an RFC 3339 time"
+        );
+
+        let server = MockServer::start().await;
+        let unavailable =
+            ResponseTemplate::new(503).set_body_json(json!({ "error": "service_unavailable" }));
+        history_of(&server, unavailable).await;
+        let err = stored_in(&server, None).await.unwrap_err();
+        assert_eq!(
+            format!("{err:#}"),
+            "Toaba can't read the channel's stored calls right now, try again shortly"
+        );
+        assert_eq!(server.received_requests().await.unwrap().len(), 1);
     }
 }
