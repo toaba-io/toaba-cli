@@ -291,9 +291,9 @@ toaba assets branch close [OPTIONS] <BRANCH>
 
 ## toaba game-data generate
 
-Write the code generated from a bookmark's game data into a folder.
+Write the code generated from a channel's game data into a folder.
 
-Rewrites the .g.cs files that changed and deletes those the code no longer has, keeping your own files, as the Unity editor's Generate Game Data Code does. --check writes nothing and exits with code 1 when the files would change.
+Rewrites the .g.cs files that changed and deletes the other .g.cs files in the folder itself. --check writes nothing and exits with code 1 when the files would change.
 
 ```text
 toaba game-data generate [OPTIONS]
@@ -301,11 +301,29 @@ toaba game-data generate [OPTIONS]
 
 | Option | Description |
 | --- | --- |
-| `--bookmark <BOOKMARK>` | The bookmark whose deploy the code is generated from. Default: the bookmark channel `main` serves. |
+| `--channel <CHANNEL>` | The channel whose game data to use. Default: `main`. |
+| `--bookmark <BOOKMARK>` | The bookmark whose game data to use, in place of a channel's. |
 | `--namespace <NAMESPACE>` | The namespace of the generated code. Default: `GameDefinitions`. |
 | `--target <TARGET>` | The language the code is for. One of `csharp`. Default: `csharp`. |
 | `--out <DIR>` | The folder to write into, created if missing. Default: `Assets/Toaba/Generated`. |
 | `--check` | Write nothing, and exit with code 1 when the files would change. |
+| `--app <APP>` | The app, by name or id [default: TOABA_APP, then the app in use]. Environment: `TOABA_APP`. |
+
+## toaba game-data download
+
+Download the game data a channel serves into a folder, for tests.
+
+Writes each file as `files/<sha256>` and names the deploy in `game-data.json`, which `TestGameData.LoadAsync` reads. Keeps the intact files already there and removes those of earlier deploys.
+
+```text
+toaba game-data download [OPTIONS] --out <DIR>
+```
+
+| Option | Description |
+| --- | --- |
+| `--channel <CHANNEL>` | The channel whose game data to use. Default: `main`. |
+| `--bookmark <BOOKMARK>` | The bookmark whose game data to use, in place of a channel's. |
+| `--out <DIR>` | The folder to write into, created if missing. |
 | `--app <APP>` | The app, by name or id [default: TOABA_APP, then the app in use]. Environment: `TOABA_APP`. |
 
 ## toaba functions deploy

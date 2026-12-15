@@ -52,7 +52,7 @@ enum Command {
         #[command(subcommand)]
         command: commands::assets::Command,
     },
-    /// Your app's game data: the code generated from it
+    /// Your app's game data: generate code from it, and download it for tests
     GameData {
         #[command(subcommand)]
         command: commands::game_data::Command,

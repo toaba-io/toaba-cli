@@ -44,6 +44,8 @@ const TIMEOUT: Duration = Duration::from_secs(30);
 
 const UPLOAD_TIMEOUT: Duration = Duration::from_secs(5 * 60);
 
+const DOWNLOAD_TIMEOUT: Duration = Duration::from_secs(5 * 60);
+
 /// The Toaba API. `TOABA_API_URL` points it elsewhere for development, such as a
 /// local stack at `http://localhost:9080`.
 pub fn url() -> String {
@@ -309,7 +311,17 @@ impl Client {
         request: RequestBuilder,
         timeout: Duration,
     ) -> anyhow::Result<Response> {
-        let response = request.send().await.map_err(|err| {
+        let response = self.reach(request, timeout).await?;
+        if response.status().is_success() {
+            Ok(response)
+        } else {
+            Err(self.refusal(response).await)
+        }
+    }
+
+    /// Sends the request, whatever the answer's status.
+    async fn reach(&self, request: RequestBuilder, timeout: Duration) -> anyhow::Result<Response> {
+        request.send().await.map_err(|err| {
             if err.is_timeout() {
                 anyhow::anyhow!(
                     "the Toaba API at {} didn't answer within {} seconds",
@@ -320,11 +332,13 @@ impl Client {
                 anyhow::Error::new(err)
                     .context(format!("couldn't reach the Toaba API at {}", self.api_url))
             }
-        })?;
+        })
+    }
+
+    async fn refusal(&self, response: Response) -> anyhow::Error {
         match response.status() {
-            status if status.is_success() => Ok(response),
-            StatusCode::UNAUTHORIZED => Err(Refused(self.refused.clone()).into()),
-            _ => Err(Error::read(response).await.into()),
+            StatusCode::UNAUTHORIZED => Refused(self.refused.clone()).into(),
+            _ => Error::read(response).await.into(),
         }
     }
 }

@@ -16,7 +16,8 @@ use indicatif::HumanBytes;
 use serde_json::{Value, json};
 
 use crate::output::{
-    FIELD, LABEL, Output, ago, count, done, field, lines, plain, print_json, row, table_lines, wrap,
+    FIELD, LABEL, Output, ago, bold, count, done, field, lines, plain, print_json, row, short_hash,
+    table_lines, wrap,
 };
 use crate::prompt::YesArg;
 use crate::target::{self, AppArg, Target};
@@ -770,10 +771,6 @@ fn deployed(deployment: &api::Deployment) -> String {
     )
 }
 
-fn bold(text: &str) -> console::StyledObject<String> {
-    style(text.to_string()).bold().for_stderr()
-}
-
 fn stderr_width() -> usize {
     usize::from(Term::stderr().size().1)
 }
@@ -789,10 +786,6 @@ fn no_functions_deployed(channel: &str) -> String {
     format!(
         "channel {channel} has no functions deployed: deploy with `toaba functions deploy --channel {channel}`"
     )
-}
-
-fn short_hash(sha256: &str) -> &str {
-    &sha256[..8]
 }
 
 fn reason(deployment: &api::Deployment) -> &str {

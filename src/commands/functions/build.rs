@@ -9,8 +9,7 @@ use anyhow::{Context as _, anyhow, bail};
 use serde::Deserialize;
 use sha2::{Digest, Sha256};
 
-use super::{bold, short_hash};
-use crate::output::{CLEANS_UP_ON_CTRL_C, plain, row};
+use crate::output::{CLEANS_UP_ON_CTRL_C, bold, plain, row, short_hash};
 use crate::{mirror, progress};
 
 pub struct Bundle {

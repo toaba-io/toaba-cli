@@ -1,17 +1,22 @@
-//! `toaba game-data`: the code generated from an app's game data, written as the Unity editor does.
+//! `toaba game-data`: an app's game data, downloaded for tests, and the code generated from it,
+//! written as the Unity editor does.
+
+mod download;
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::io::ErrorKind;
+use std::fs::File;
+use std::io::{ErrorKind, Write as _};
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context as _, anyhow, bail};
 use clap::{Subcommand, ValueEnum};
 use console::style;
 use serde_json::json;
+use tempfile::NamedTempFile;
 
-use crate::output::{LISTED, Output, Reported, few, listing, pad, plain, print_json, width};
+use crate::output::{LISTED, Output, Reported, bold, few, listing, pad, plain, print_json, width};
 use crate::target::{self, AppArg, Target};
-use crate::{api, mirror, progress, theme};
+use crate::{api, progress, theme};
 
 /// The newest format of the generated code the CLI knows, for every target.
 const FORMAT: u32 = 1;
@@ -19,27 +24,69 @@ const FORMAT: u32 = 1;
 /// Only files whose name ends so are written or deleted.
 const GENERATED: &str = ".g.cs";
 
+const TEMP: &str = ".toaba-";
+
 #[derive(Subcommand)]
 pub enum Command {
-    /// Write the code generated from a bookmark's game data into a folder
+    /// Write the code generated from a channel's game data into a folder
     ///
-    /// Rewrites the .g.cs files that changed and deletes those the code no longer has, keeping
-    /// your own files, as the Unity editor's Generate Game Data Code does. --check writes
-    /// nothing and exits with code 1 when the files would change.
+    /// Rewrites the .g.cs files that changed and deletes the other .g.cs files in the folder
+    /// itself. --check writes nothing and exits with code 1 when the files would change.
     Generate {
         #[command(flatten)]
         args: GenerateArgs,
         #[command(flatten)]
         app: AppArg,
     },
+    /// Download the game data a channel serves into a folder, for tests
+    ///
+    /// Writes each file as `files/<sha256>` and names the deploy in `game-data.json`, which
+    /// `TestGameData.LoadAsync` reads. Keeps the intact files already there and removes those of
+    /// earlier deploys.
+    Download {
+        #[command(flatten)]
+        args: download::Args,
+        #[command(flatten)]
+        app: AppArg,
+    },
+}
+
+#[derive(clap::Args)]
+pub struct Served {
+    /// The channel whose game data to use
+    #[arg(long, default_value = "main", value_parser = target::slug("channel"))]
+    channel: String,
+    /// The bookmark whose game data to use, in place of a channel's
+    #[arg(long, value_parser = target::slug("bookmark"), conflicts_with = "channel")]
+    bookmark: Option<String>,
+}
+
+impl Served {
+    async fn deploy(
+        &self,
+        client: &api::Client,
+        app_id: &str,
+    ) -> anyhow::Result<api::GameDataBookmark> {
+        match &self.bookmark {
+            Some(bookmark) => client.bookmark(app_id, bookmark).await,
+            None => client.served_deploy(app_id, &self.channel).await,
+        }
+    }
+
+    /// The options that pick this game data again.
+    fn options(&self) -> String {
+        match (&self.bookmark, self.channel.as_str()) {
+            (Some(bookmark), _) => format!(" --bookmark {bookmark}"),
+            (None, "main") => String::new(),
+            (None, channel) => format!(" --channel {channel}"),
+        }
+    }
 }
 
 #[derive(clap::Args)]
 pub struct GenerateArgs {
-    /// The bookmark whose deploy the code is generated from. Default: the bookmark channel `main`
-    /// serves
-    #[arg(long, value_parser = target::slug("bookmark"))]
-    bookmark: Option<String>,
+    #[command(flatten)]
+    served: Served,
     /// The namespace of the generated code
     #[arg(long, default_value = "GameDefinitions")]
     namespace: String,
@@ -87,6 +134,10 @@ pub async fn run(command: Command, output: Output) -> anyhow::Result<()> {
             let (code, changes) = generate(&target, &args).await?;
             report(&args, &code, &changes, output)
         }
+        Command::Download { args, app } => {
+            let target = target::app(app).await?;
+            download::run(&target, &args, output).await
+        }
     }
 }
 
@@ -102,25 +153,34 @@ async fn generate(
     Ok((code, changes))
 }
 
-async fn fetch(target: &Target, args: &GenerateArgs) -> anyhow::Result<api::GameCode> {
+async fn game_client(target: &Target) -> anyhow::Result<(api::Client, String)> {
     let key = target.newest_publishable_key().await?;
     let refused = format!(
         "{} has no usable publishable key, create one in the dashboard",
         target.app_name
     );
+    let client = target
+        .client
+        .with_publishable_key(&key.key, refused.as_str());
+    Ok((client, refused))
+}
+
+async fn fetch(target: &Target, args: &GenerateArgs) -> anyhow::Result<api::GameCode> {
+    let (client, refused) = game_client(target).await?;
     let code_target = args
         .target
         .to_possible_value()
         .expect("no target is skipped");
-    let client = target
-        .client
-        .with_publishable_key(&key.key, refused.as_str());
-    let bookmark = match &args.bookmark {
+    let served = &args.served;
+    let bookmark = match &served.bookmark {
         Some(bookmark) => bookmark.clone(),
-        None => client
-            .served_bookmark(&target.app_id, "main")
-            .await
-            .map_err(|err| explain(err, args, &refused))?,
+        None => {
+            client
+                .served_deploy(&target.app_id, &served.channel)
+                .await
+                .map_err(|err| explain(err, served, &refused))?
+                .id
+        }
     };
     client
         .game_code(
@@ -131,24 +191,34 @@ async fn fetch(target: &Target, args: &GenerateArgs) -> anyhow::Result<api::Game
             &args.namespace,
         )
         .await
-        .map_err(|err| explain(err, args, &refused))
+        .map_err(|err| explain_code(err, args, &refused))
 }
 
-/// What a refusal means for generating code, where it says more than the API's error does.
-fn explain(err: anyhow::Error, args: &GenerateArgs, refused: &str) -> anyhow::Error {
-    let Some(answer) = err.downcast_ref::<api::Error>() else {
-        return err;
-    };
-    match answer.code.as_deref() {
-        Some("not_found") => match &args.bookmark {
+fn explain(err: anyhow::Error, served: &Served, refused: &str) -> anyhow::Error {
+    match err
+        .downcast_ref::<api::Error>()
+        .and_then(|answer| answer.code.as_deref())
+    {
+        Some("not_found") => match &served.bookmark {
             None => anyhow!(
-                "channel main serves no game data yet: deploy game data in the dashboard, or pass \
-                 `--bookmark <name>`"
+                "channel {} serves no game data yet: deploy game data in the dashboard, or pass \
+                 `--bookmark <name>`",
+                served.channel
             ),
             Some(bookmark) => anyhow!(
                 "bookmark {bookmark} has no deploy yet: deploy game data to it in the dashboard"
             ),
         },
+        Some("forbidden") => anyhow!("{refused}"),
+        _ => err,
+    }
+}
+
+fn explain_code(err: anyhow::Error, args: &GenerateArgs, refused: &str) -> anyhow::Error {
+    let Some(answer) = err.downcast_ref::<api::Error>() else {
+        return err;
+    };
+    match answer.code.as_deref() {
         Some("names_clash") => {
             let clashes: String = answer
                 .extra
@@ -169,8 +239,7 @@ fn explain(err: anyhow::Error, args: &GenerateArgs, refused: &str) -> anyhow::Er
             args.namespace,
             answer.fields["namespace"].join(", ")
         ),
-        Some("forbidden") => anyhow!("{refused}"),
-        _ => err,
+        _ => explain(err, &args.served, refused),
     }
 }
 
@@ -186,16 +255,10 @@ fn plan(out: &Path, files: &[api::CodeFile]) -> anyhow::Result<Changes> {
         );
     }
     let answered: BTreeSet<&str> = files.iter().map(|file| file.path.as_str()).collect();
-    let present = if out.is_dir() {
-        mirror::scan(out, &[])?
-    } else {
-        Vec::new()
-    };
-    let removed = present
+    let removed = top_level(out)?
         .into_iter()
-        .map(|(path, _, _)| path)
-        .filter(|path| path.ends_with(GENERATED) && !answered.contains(path.as_str()))
-        .map(|path| Ok((path, Change::Removed)));
+        .filter(|name| name.ends_with(GENERATED) && !answered.contains(name.as_str()))
+        .map(|name| Ok((name, Change::Removed)));
     files
         .iter()
         .filter_map(|file| {
@@ -229,8 +292,29 @@ fn generated(path: &str) -> bool {
         })
 }
 
-/// Writes the new and changed files, then deletes the removed ones with their .meta and the
-/// folders that leaves empty, below `out`.
+/// The names of the files directly in `dir`, none when it's missing.
+fn top_level(dir: &Path) -> anyhow::Result<Vec<String>> {
+    let unreadable = || format!("couldn't read {}", dir.display());
+    match std::fs::read_dir(dir) {
+        Err(err) if err.kind() == ErrorKind::NotFound => Ok(Vec::new()),
+        entries => entries
+            .with_context(unreadable)?
+            .filter_map(|entry| {
+                entry
+                    .and_then(|entry| {
+                        Ok(entry
+                            .file_type()?
+                            .is_file()
+                            .then(|| entry.file_name().to_string_lossy().into_owned()))
+                    })
+                    .transpose()
+            })
+            .collect::<Result<_, _>>()
+            .with_context(unreadable),
+    }
+}
+
+/// Writes the new and changed files, then deletes the removed ones with their .meta.
 fn apply(out: &Path, files: &[api::CodeFile], changes: &Changes) -> anyhow::Result<()> {
     create(out)?;
     files
@@ -240,40 +324,34 @@ fn apply(out: &Path, files: &[api::CodeFile], changes: &Changes) -> anyhow::Resu
                 .get(&file.path)
                 .is_some_and(|change| WRITTEN.contains(change))
         })
-        .try_for_each(|file| write(&out.join(&file.path), &file.content))?;
-    let removed: Vec<PathBuf> = paths(changes, &[Change::Removed])
+        .try_for_each(|file| write(&out.join(&file.path), file.content.as_bytes()))?;
+    paths(changes, &[Change::Removed])
         .iter()
-        .map(|path| out.join(path))
-        .collect();
-    removed
-        .iter()
-        .try_for_each(|path| delete(path).and_then(|()| delete(&meta(path))))?;
-    removed
-        .iter()
-        .flat_map(|path| path.ancestors().skip(1).take_while(|dir| *dir != out))
-        .collect::<BTreeSet<_>>()
-        .into_iter()
-        .rev()
-        .try_for_each(prune)
+        .map(|name| out.join(name))
+        .try_for_each(|path| delete(&path).and_then(|()| delete(&meta(&path))))
 }
 
 fn create(dir: &Path) -> anyhow::Result<()> {
     std::fs::create_dir_all(dir).with_context(|| format!("couldn't create {}", dir.display()))
 }
 
-fn write(path: &Path, content: &str) -> anyhow::Result<()> {
-    path.parent().map_or(Ok(()), create)?;
-    std::fs::write(path, content).with_context(|| format!("couldn't write {}", path.display()))
+/// Writes `content` to `path` through a file beside it, so `path` is never seen half written.
+fn write(path: &Path, content: &[u8]) -> anyhow::Result<()> {
+    let failed = || format!("couldn't write {}", path.display());
+    let dir = path.parent().expect("a file is in a folder");
+    create(dir)?;
+    let mut file = temp(dir)?;
+    file.write_all(content).with_context(failed)?;
+    file.persist(path).with_context(failed)?;
+    Ok(())
 }
 
-fn prune(dir: &Path) -> anyhow::Result<()> {
-    match std::fs::remove_dir(dir) {
-        Ok(()) => delete(&meta(dir)),
-        Err(err) => match err.kind() {
-            ErrorKind::DirectoryNotEmpty | ErrorKind::NotFound => Ok(()),
-            _ => Err(err).with_context(|| format!("couldn't delete {}", dir.display())),
-        },
-    }
+/// A file in `dir` that goes when dropped, made as `File::create` makes files.
+fn temp(dir: &Path) -> anyhow::Result<NamedTempFile> {
+    tempfile::Builder::new()
+        .prefix(TEMP)
+        .make_in(dir, |path| File::create_new(path))
+        .with_context(|| format!("couldn't write in {}", dir.display()))
 }
 
 fn meta(path: &Path) -> PathBuf {
@@ -346,19 +424,16 @@ fn changes_text(changes: &Changes) -> String {
 }
 
 fn summary(args: &GenerateArgs, code: &api::GameCode, changes: &Changes) -> String {
-    let bookmark = style(&code.bookmark).bold().for_stderr();
+    let bookmark = bold(&code.bookmark);
     let out = args.out.display();
     if changes.is_empty() {
         return format!("The code of bookmark {bookmark} in {out} is up to date");
     }
     if args.check {
-        let named = args
-            .bookmark
-            .as_ref()
-            .map_or(String::new(), |name| format!(" --bookmark {name}"));
         return format!(
-            "The code in {out} isn't bookmark {bookmark}'s: run `toaba game-data generate{named}` \
-             to update it"
+            "The code in {out} isn't bookmark {bookmark}'s: run `toaba game-data generate{}` to \
+             update it",
+            args.served.options()
         );
     }
     let done: Vec<String> = [
@@ -397,8 +472,8 @@ mod tests {
     use wiremock::{Mock, MockServer, ResponseTemplate};
 
     use super::*;
-    use crate::config;
     use crate::testing::{self, put};
+    use crate::{config, mirror};
 
     const KEYS: &str = "/v1/iam/apps/app_a/publishable_keys";
     const CHANNEL: &str = "/v1/game_data/apps/app_a/channels/main";
@@ -406,12 +481,25 @@ mod tests {
 
     fn args(out: &Path, check: bool) -> GenerateArgs {
         GenerateArgs {
-            bookmark: None,
+            served: main(),
             namespace: "GameDefinitions".into(),
             target: CodeTarget::Csharp,
             out: out.to_path_buf(),
             check,
         }
+    }
+
+    fn main() -> Served {
+        Served {
+            channel: "main".into(),
+            bookmark: None,
+        }
+    }
+
+    fn channel(bookmark: &str) -> ResponseTemplate {
+        ResponseTemplate::new(200).set_body_json(json!({ "data": { "id": "main", "bookmark": {
+            "id": bookmark, "manifest": { "sha256": "c".repeat(64) },
+        }}}))
     }
 
     fn code(files: &[(&str, &str)]) -> ResponseTemplate {
@@ -427,8 +515,7 @@ mod tests {
 
     /// A server where main serves bookmark live, and app_a's newer key reads `answer` from it.
     async fn serving(answer: ResponseTemplate) -> MockServer {
-        let channel = json!({ "data": { "bookmark": { "id": "live" } } });
-        served(ResponseTemplate::new(200).set_body_json(channel), answer).await
+        served(channel("live"), answer).await
     }
 
     /// A server where app_a has an older and a newer key, and the newer reads `channel` for main
@@ -513,7 +600,10 @@ mod tests {
             .await;
         let dir = config::use_test_dir();
         let check = GenerateArgs {
-            bookmark: Some("beta".into()),
+            served: Served {
+                bookmark: Some("beta".into()),
+                ..main()
+            },
             ..args(dir.path(), true)
         };
 
@@ -534,7 +624,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn generating_replaces_only_generated_files() {
+    async fn generating_replaces_only_the_generated_files_directly_in_the_folder() {
         let server = serving(code(&[
             ("Hero.g.cs", "class Hero {}"),
             ("Item.g.cs", "class Item { int Price; }"),
@@ -551,10 +641,8 @@ mod tests {
                 ("Item.g.cs", "class Item {}"),
                 ("Old.g.cs", "class Old {}"),
                 ("Old.g.cs.meta", "guid: old"),
-                ("Gone/Deep/Weapon.g.cs", "class Weapon {}"),
-                ("Gone/Deep/Weapon.g.cs.meta", "guid: weapon"),
-                ("Gone/Deep.meta", "guid: deep"),
-                ("Gone.meta", "guid: gone"),
+                ("Values/Old.g.cs", "enum Old {}"),
+                ("obj/Debug/Project.AssemblyInfo.g.cs", "[assembly: X]"),
                 ("Hero.cs", "partial class Hero {}"),
                 ("Game.asmref", "{}"),
             ],
@@ -579,10 +667,11 @@ mod tests {
                 "Hero.g.cs",
                 "Hero.g.cs.meta",
                 "Item.g.cs",
+                "Values/Old.g.cs",
                 "Values/Rarity.g.cs",
+                "obj/Debug/Project.AssemblyInfo.g.cs",
             ]
         );
-        assert!(!out.join("Gone").exists());
         assert_eq!(
             fs::read_to_string(out.join("Item.g.cs")).unwrap(),
             "class Item { int Price; }"
@@ -722,7 +811,10 @@ mod tests {
 
         let server = serving(refused(404, json!({ "error": "not_found" }))).await;
         let live = GenerateArgs {
-            bookmark: Some("live".into()),
+            served: Served {
+                bookmark: Some("live".into()),
+                ..main()
+            },
             ..args(dir.path(), false)
         };
         let err = run_on(&server, &live).await.err().unwrap();
@@ -754,8 +846,7 @@ mod tests {
         let answers = [
             ResponseTemplate::new(401).set_body_json(json!({ "error": "unauthenticated" })),
             ResponseTemplate::new(503).set_body_json(json!({ "error": "service_unavailable" })),
-            ResponseTemplate::new(200)
-                .set_body_json(json!({ "data": { "bookmark": { "id": "../live" } } })),
+            channel("../live"),
         ];
         let mut errors = Vec::new();
         for answer in answers {

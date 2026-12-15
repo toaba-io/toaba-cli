@@ -15,12 +15,9 @@ use notify_debouncer_full::{DebounceEventResult, Debouncer, RecommendedCache, ne
 use serde::Serialize;
 
 use super::logs::{self, TIME, note, out, quiet};
-use super::{
-    bold, build, changes, live, plan, read, running, runs, serving, serving_hash, short_hash,
-    upload,
-};
+use super::{build, changes, live, plan, read, running, runs, serving, serving_hash, upload};
 use crate::api;
-use crate::output::{Output, clock, few, lines, plain, row, took};
+use crate::output::{Output, bold, clock, few, lines, plain, row, short_hash, took};
 use crate::prompt::YesArg;
 use crate::target::Target;
 use crate::theme;

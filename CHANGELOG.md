@@ -9,6 +9,9 @@
 - `toaba functions rollback`, `promote` and `delete` manage a channel's functions.
 - `deploy`, `dev`, `logs`, `rollback` and `delete` require `--channel`.
 - `toaba game-data generate` defaults to the bookmark channel `main` serves.
+- `toaba game-data download` writes the game data a channel serves into a folder, for tests.
+- `toaba game-data generate` and `download` take `--channel`.
+- `toaba game-data generate` deletes only `.g.cs` files directly in its folder.
 - A long-running command renews its login.
 
 ## 0.3.1

@@ -242,6 +242,15 @@ pub fn count(n: u64, what: &str) -> String {
     format!("{n} {what}{}", if n == 1 { "" } else { "s" })
 }
 
+pub fn bold(text: &str) -> console::StyledObject<String> {
+    console::style(text.to_string()).bold().for_stderr()
+}
+
+/// The first 8 characters of a hash, enough to tell deploys apart.
+pub fn short_hash(sha256: &str) -> &str {
+    &sha256[..8]
+}
+
 /// `text` with spaces after it up to `width` terminal cells.
 pub fn pad(text: &str, width: usize) -> String {
     console::pad_str(text, width, console::Alignment::Left, None).into_owned()
