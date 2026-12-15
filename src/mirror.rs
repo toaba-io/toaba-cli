@@ -24,7 +24,7 @@ use tokio_util::io::ReaderStream;
 use walkdir::WalkDir;
 
 use crate::api;
-use crate::output::{CLEANS_UP_ON_CTRL_C, few};
+use crate::output::{exit_interrupted, few, until_ctrl_c};
 
 /// A file of the local folder.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -271,12 +271,7 @@ pub async fn apply(
 
     // The tokens of uploads prepared and not yet completed, to cancel if the sync stops.
     let unfinished: Mutex<Vec<String>> = Mutex::new(Vec::new());
-    CLEANS_UP_ON_CTRL_C.store(true, Ordering::Relaxed);
-    let outcome = tokio::select! {
-        result = upload_all(bucket, &uploads, concurrency, bar, &unfinished) => Some(result),
-        _ = tokio::signal::ctrl_c() => None,
-    };
-    CLEANS_UP_ON_CTRL_C.store(false, Ordering::Relaxed);
+    let outcome = until_ctrl_c(upload_all(bucket, &uploads, concurrency, bar, &unfinished)).await;
 
     if !matches!(outcome, Some(Ok(()))) {
         let tokens: Vec<api::UploadToken> =
@@ -296,9 +291,8 @@ pub async fn apply(
         Some(result) => result?,
         None => {
             bar.abandon();
-            let _ = console::Term::stderr().show_cursor();
             eprintln!("Interrupted: the files already uploaded stay, the rest were cancelled");
-            std::process::exit(130);
+            exit_interrupted();
         }
     }
 

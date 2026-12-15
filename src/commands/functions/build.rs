@@ -3,13 +3,12 @@
 
 use std::io::{Cursor, ErrorKind};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::Ordering;
 
 use anyhow::{Context as _, anyhow, bail};
 use serde::Deserialize;
 use sha2::{Digest, Sha256};
 
-use crate::output::{CLEANS_UP_ON_CTRL_C, bold, plain, row, short_hash};
+use crate::output::{bold, exit_interrupted, plain, row, short_hash, until_ctrl_c};
 use crate::{mirror, progress};
 
 pub struct Bundle {
@@ -149,18 +148,11 @@ async fn build(project: &Path) -> anyhow::Result<Vec<u8>> {
         .arg(out.path())
         .stdin(std::process::Stdio::null())
         .kill_on_drop(true);
-    CLEANS_UP_ON_CTRL_C.store(true, Ordering::Relaxed);
-    let built = tokio::select! {
-        built = publish(command, out.path()) => Some(built),
-        _ = tokio::signal::ctrl_c() => None,
-    };
-    CLEANS_UP_ON_CTRL_C.store(false, Ordering::Relaxed);
-    let Some(built) = built else {
+    let Some(built) = until_ctrl_c(publish(command, out.path())).await else {
         drop(out);
         progress::clear();
-        let _ = console::Term::stderr().show_cursor();
         eprintln!("Interrupted: the build stopped, and nothing was deployed");
-        std::process::exit(130);
+        exit_interrupted();
     };
     built
 }

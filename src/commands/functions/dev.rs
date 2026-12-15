@@ -18,7 +18,7 @@ use serde::Serialize;
 use super::logs::{self, TIME, note, out, quiet};
 use super::{build, changes, live, plan, read, running, runs, serving, serving_hash, upload};
 use crate::api;
-use crate::output::{Output, bold, clock, few, lines, plain, row, short_hash, took};
+use crate::output::{Output, Stdio, bold, clock, few, lines, plain, row, short_hash, took};
 use crate::prompt::YesArg;
 use crate::target::Target;
 use crate::{progress, theme};
@@ -300,11 +300,13 @@ fn report_line(time: &DateTime<Utc>, name: &str, channel: &str, report: &Report)
     };
     match report {
         Report::Building { changed } if changed.is_empty() => {
-            note(time, &format!("building {name}…"))
+            note(time, &format!("building {name}…"), Stdio::Stderr)
         }
-        Report::Building { changed } => {
-            note(time, &format!("{} changed, building…", few(changed, ", ")))
-        }
+        Report::Building { changed } => note(
+            time,
+            &format!("{} changed, building…", few(changed, ", ")),
+            Stdio::Stderr,
+        ),
         Report::Deployed {
             sha256,
             functions,
@@ -323,6 +325,7 @@ fn report_line(time: &DateTime<Utc>, name: &str, channel: &str, report: &Report)
                 "no change: channel {channel} already serves {}",
                 short_hash(sha256)
             ),
+            Stdio::Stderr,
         ),
         Report::BuildFailed { errors } => failed("build failed", &errors.join("\n")),
         Report::StartFailed { reason: text, .. } | Report::DeployFailed { error: text } => {

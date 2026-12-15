@@ -13,6 +13,7 @@ use std::fmt;
 use std::time::Duration;
 
 use anyhow::Context as _;
+use backon::{ExponentialBuilder, Retryable as _};
 use indicatif::HumanBytes;
 use reqwest::header::{ACCEPT, CONTENT_TYPE, HeaderValue, RETRY_AFTER};
 use reqwest::{Method, RequestBuilder, Response, StatusCode};
@@ -40,11 +41,13 @@ const RATE_LIMIT_WAITS: u32 = 3;
 const RATE_LIMIT_WAIT_MAX: u64 = 60;
 
 /// How long a call may take in all.
-const TIMEOUT: Duration = Duration::from_secs(30);
+const TIMEOUT: Duration = Duration::from_secs(if cfg!(test) { 2 } else { 30 });
 
 const UPLOAD_TIMEOUT: Duration = Duration::from_secs(5 * 60);
 
 const DOWNLOAD_TIMEOUT: Duration = Duration::from_secs(5 * 60);
+
+const RETRY_DELAY: Duration = Duration::from_millis(if cfg!(test) { 0 } else { 1000 });
 
 /// The Toaba API. `TOABA_API_URL` points it elsewhere for development, such as a
 /// local stack at `http://localhost:9080`.
@@ -200,20 +203,9 @@ impl Client {
         body: &impl Serialize,
     ) -> anyhow::Result<T> {
         let key = idempotency_key(path);
-        let mut attempt = 1;
-        loop {
-            let sent = self
-                .send_keyed(Method::POST, path, &[], Some(body), Some(&key))
-                .await;
-            match sent {
-                Ok(response) => return Ok(decode::<Data<T>>(response, path).await?.data),
-                // The API answered, with a refusal: sending again wouldn't change it.
-                Err(err) if err.is::<Error>() || err.is::<Refused>() || attempt == 3 => {
-                    return Err(err);
-                }
-                Err(_) => attempt += 1,
-            }
-        }
+        let send = || self.send_keyed(Method::POST, path, &[], Some(body), Some(&key), TIMEOUT);
+        let response = resent(send, no_answer).await?;
+        Ok(decode::<Data<T>>(response, path).await?.data)
     }
 
     async fn send(
@@ -223,7 +215,8 @@ impl Client {
         query: &[(&str, &str)],
         body: Option<&impl Serialize>,
     ) -> anyhow::Result<Response> {
-        self.send_keyed(method, path, query, body, None).await
+        self.send_keyed(method, path, query, body, None, TIMEOUT)
+            .await
     }
 
     /// `send`, with an `Idempotency-Key` when given: the API then answers a repeat of the request
@@ -235,11 +228,12 @@ impl Client {
         query: &[(&str, &str)],
         body: Option<&impl Serialize>,
         idempotency_key: Option<&str>,
+        timeout: Duration,
     ) -> anyhow::Result<Response> {
         let mut waits = 0;
         loop {
             let sent = self
-                .send_once(method.clone(), path, query, body, idempotency_key)
+                .send_once(method.clone(), path, query, body, idempotency_key, timeout)
                 .await;
             // Rate limited: wait as long as the API says, a few times, rather than fail.
             let wait = sent
@@ -267,17 +261,19 @@ impl Client {
         query: &[(&str, &str)],
         body: Option<&impl Serialize>,
         idempotency_key: Option<&str>,
+        timeout: Duration,
     ) -> anyhow::Result<Response> {
         let mut request = self
             .request(method, path, query, "application/json")
-            .await?;
+            .await?
+            .timeout(timeout);
         if let Some(key) = idempotency_key {
             request = request.header("Idempotency-Key", key);
         }
         if let Some(body) = body {
             request = request.json(body);
         }
-        self.dispatch(request, TIMEOUT).await
+        self.dispatch(request, timeout).await
     }
 
     async fn request(
@@ -322,16 +318,16 @@ impl Client {
     /// Sends the request, whatever the answer's status.
     async fn reach(&self, request: RequestBuilder, timeout: Duration) -> anyhow::Result<Response> {
         request.send().await.map_err(|err| {
-            if err.is_timeout() {
-                anyhow::anyhow!(
+            let context = if err.is_timeout() {
+                format!(
                     "the Toaba API at {} didn't answer within {} seconds",
                     self.api_url,
                     timeout.as_secs()
                 )
             } else {
-                anyhow::Error::new(err)
-                    .context(format!("couldn't reach the Toaba API at {}", self.api_url))
-            }
+                format!("couldn't reach the Toaba API at {}", self.api_url)
+            };
+            anyhow::Error::new(err).context(context)
         })
     }
 
@@ -343,6 +339,36 @@ impl Client {
     }
 }
 
+/// Sends a request again, twice at most, while its failure is `retryable`.
+async fn resent<T, Fut: Future<Output = anyhow::Result<T>>>(
+    send: impl FnMut() -> Fut,
+    retryable: fn(&anyhow::Error) -> bool,
+) -> anyhow::Result<T> {
+    send.retry(
+        ExponentialBuilder::default()
+            .with_min_delay(RETRY_DELAY)
+            .with_max_times(2),
+    )
+    .when(retryable)
+    .notify(|_, _| crate::progress::note("Toaba had no answer, sending the request again…"))
+    .await
+}
+
+/// A gateway in front of the API answered that the API had no answer for it.
+fn gateway_failed(err: &anyhow::Error) -> bool {
+    err.downcast_ref::<Error>().is_some_and(|err| {
+        matches!(
+            err.status,
+            StatusCode::BAD_GATEWAY | StatusCode::SERVICE_UNAVAILABLE | StatusCode::GATEWAY_TIMEOUT
+        )
+    })
+}
+
+/// No answer arrived: an answer, even a refusal, would come the same again.
+fn no_answer(err: &anyhow::Error) -> bool {
+    !err.is::<Error>() && !err.is::<Refused>()
+}
+
 /// Reads an answer's JSON as `T`.
 async fn decode<T: DeserializeOwned>(response: Response, path: &str) -> anyhow::Result<T> {
     response
@@ -352,7 +378,7 @@ async fn decode<T: DeserializeOwned>(response: Response, path: &str) -> anyhow::
 }
 
 /// A key no other request has: the time, this process and the path, hashed.
-fn idempotency_key(path: &str) -> String {
+pub fn idempotency_key(path: &str) -> String {
     let nanos = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |since| since.as_nanos());
@@ -749,6 +775,39 @@ mod tests {
 
         let app: App = client(&server).await.get("/x").await.unwrap();
         assert_eq!(app.id, "app_a");
+    }
+
+    #[tokio::test]
+    async fn a_post_once_without_an_answer_is_sent_again_with_the_same_key() {
+        let server = MockServer::start().await;
+        let created = ResponseTemplate::new(201).set_body_json(json!({ "data": { "id": "r2" } }));
+        Mock::given(method("POST"))
+            .respond_with(created.clone().set_delay(TIMEOUT + Duration::from_secs(1)))
+            .up_to_n_times(1)
+            .expect(1)
+            .mount(&server)
+            .await;
+        Mock::given(method("POST"))
+            .respond_with(created)
+            .expect(1)
+            .mount(&server)
+            .await;
+
+        let release: serde_json::Value = client(&server)
+            .await
+            .post_once("/v1/releases", &json!({ "name": "v2" }))
+            .await
+            .unwrap();
+        assert_eq!(release["id"], "r2");
+        let keys: Vec<_> = server
+            .received_requests()
+            .await
+            .unwrap()
+            .iter()
+            .map(|request| request.headers["idempotency-key"].clone())
+            .collect();
+        assert_eq!(keys.len(), 2);
+        assert_eq!(keys[0], keys[1]);
     }
 
     #[tokio::test]

@@ -7,13 +7,13 @@ use std::time::Duration;
 use anyhow::{Context as _, anyhow};
 use backon::{ExponentialBuilder, Retryable as _};
 use chrono::{DateTime, Utc};
-use console::style;
+use console::Style;
 use eventsource_stream::{EventStreamError, Eventsource as _};
 use futures_util::stream::{self, BoxStream, Stream, StreamExt, TryStreamExt};
 use serde::Serialize;
 
 use crate::api::{self, Call, Log};
-use crate::output::{Output, clock, lines, pad};
+use crate::output::{Output, Stdio, clock, lines, pad};
 use crate::target::Target;
 use crate::{progress, theme};
 
@@ -109,7 +109,7 @@ pub fn show(
 ) -> anyhow::Result<()> {
     let now = Utc::now();
     let tell = |text: &str| {
-        progress::above(|| eprintln!("{}", note(&now, text)));
+        progress::above(|| eprintln!("{}", note(&now, text, Stdio::Stderr)));
         Ok(())
     };
     match feed {
@@ -122,7 +122,7 @@ pub fn show(
         Feed::Event(event) => {
             let line = match output {
                 Output::Json => serde_json::to_string(&event)?,
-                Output::Text => line(&event),
+                Output::Text => line(&event, Stdio::Stdout),
             };
             Ok(progress::above(|| out(&line))?)
         }
@@ -252,38 +252,44 @@ fn decode(message: &eventsource_stream::Event) -> Option<Event> {
     }
 }
 
-pub fn note(time: &DateTime<Utc>, text: &str) -> String {
-    theme::track()
+pub fn note(time: &DateTime<Utc>, text: &str, stream: Stdio) -> String {
+    stream
+        .on(theme::track())
         .apply_to(format!("{}  {text}", clock(time)))
         .to_string()
 }
 
-pub fn line(event: &Event) -> String {
+pub fn line(event: &Event, stream: Stdio) -> String {
     match event {
         Event::Call(call) => {
             let error = call
                 .error
                 .as_deref()
                 .map_or(String::new(), |error| format!("   {error}"));
+            let invoked = if call.invoked {
+                format!("   {}", stream.on(theme::track()).apply_to("invoked"))
+            } else {
+                String::new()
+            };
             format!(
-                "{}{}   {:.0} ms{error}",
-                lead(&call.time, call.function.as_deref()),
-                status(call.status),
+                "{}{}   {:.0} ms{error}{invoked}",
+                lead(&call.time, call.function.as_deref(), stream),
+                status(call.status, stream),
                 call.duration_ms
             )
         }
         Event::Log(log) => {
             let level = match log.level.as_str() {
-                "warning" => format!("{}  ", theme::warning().for_stdout().apply_to("warning")),
+                "warning" => format!("{}  ", stream.on(theme::warning()).apply_to("warning")),
                 level @ ("error" | "critical") => {
-                    format!("{}  ", theme::failure().for_stdout().apply_to(level))
+                    format!("{}  ", stream.on(theme::failure()).apply_to(level))
                 }
                 _ => String::new(),
             };
-            let mark = theme::track().for_stdout().apply_to("›").to_string();
+            let mark = stream.on(theme::track()).apply_to("›").to_string();
             format!(
                 "{}{}   {level}{}",
-                lead(&log.time, log.function.as_deref()),
+                lead(&log.time, log.function.as_deref(), stream),
                 pad(&mark, 3),
                 lines(log.message.trim_end(), MESSAGE)
             )
@@ -291,22 +297,24 @@ pub fn line(event: &Event) -> String {
     }
 }
 
-fn lead(time: &DateTime<Utc>, function: Option<&str>) -> String {
-    let name = style(function.unwrap_or_default()).bold().for_stdout();
+fn lead(time: &DateTime<Utc>, function: Option<&str>, stream: Stdio) -> String {
+    let name = stream
+        .on(Style::new().bold())
+        .apply_to(function.unwrap_or_default());
     format!(
         "{}  {}   ",
-        theme::track().for_stdout().apply_to(clock(time)),
+        stream.on(theme::track()).apply_to(clock(time)),
         pad(&name.to_string(), NAME)
     )
 }
 
-fn status(status: u16) -> String {
+fn status(status: u16, stream: Stdio) -> String {
     let style = match status {
         400..=499 => theme::warning(),
         500.. => theme::failure(),
-        _ => console::Style::new(),
+        _ => Style::new(),
     };
-    style.for_stdout().apply_to(status).to_string()
+    stream.on(style).apply_to(status).to_string()
 }
 
 #[cfg(test)]
@@ -333,6 +341,7 @@ mod tests {
             status,
             duration_ms: 12.4,
             error: error.map(Into::into),
+            invoked: false,
         })
     }
 
@@ -385,7 +394,7 @@ mod tests {
     #[test]
     fn calls_show_their_status_duration_and_error() {
         let at = clock(&time("2026-12-14T12:05:10Z"));
-        let line = |event: &Event| unstyled(&line(event));
+        let line = |event: &Event| unstyled(&line(event, Stdio::Stdout));
         assert_eq!(
             line(&call(Some("summon"), 200, None)),
             format!("{at}  summon             200   12 ms")
@@ -402,12 +411,20 @@ mod tests {
             line(&call(Some("a_much_longer_function_name"), 200, None)),
             format!("{at}  a_much_longer_function_name   200   12 ms")
         );
+        let Event::Call(mut invoked) = call(Some("level_up"), 409, Some("not_enough_gold")) else {
+            unreachable!()
+        };
+        invoked.invoked = true;
+        assert_eq!(
+            line(&Event::Call(invoked)),
+            format!("{at}  level_up           409   12 ms   not_enough_gold   invoked")
+        );
     }
 
     #[test]
     fn logs_carry_a_mark_a_level_from_warning_up_and_indent_their_other_lines() {
         let at = clock(&time("2026-12-14T12:05:10Z"));
-        let line = |event: &Event| unstyled(&line(event));
+        let line = |event: &Event| unstyled(&line(event, Stdio::Stdout));
         assert_eq!(
             line(&log("information", "gold below cost")),
             format!("{at}  level_up           ›     gold below cost")
@@ -443,6 +460,18 @@ mod tests {
             serde_json::to_value(call(None, 200, None)).unwrap()["event"],
             "call"
         );
+        let invoked = CALL.replace(r#""error":null"#, r#""error":null,"invoked":true"#);
+        for (data, invoked) in [(CALL, false), (invoked.as_str(), true)] {
+            let event = Event::Call(serde_json::from_str(data).unwrap());
+            assert_eq!(
+                serde_json::to_value(&event).unwrap(),
+                json!({
+                    "event": "call", "time": "2026-12-14T12:04:52.123Z", "request_id": "r1",
+                    "function": "summon", "status": 200, "duration_ms": 38.2, "error": null,
+                    "invoked": invoked,
+                })
+            );
+        }
     }
 
     #[test]

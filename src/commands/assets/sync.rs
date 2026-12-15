@@ -10,7 +10,7 @@ use serde_json::json;
 
 use super::release::{CutRelease, cut_release};
 use super::tag::{point_tags, tag_name};
-use crate::output::{LISTED, Output, listing, pad, plain, print_json, width};
+use crate::output::{LISTED, Output, Stdio, listing, pad, plain, print_json, width};
 use crate::prompt::YesArg;
 use crate::target::{self, AppArg, Bucket, BucketRef};
 use crate::{api, mirror, progress, theme};
@@ -246,9 +246,9 @@ fn refused_text(groups: &[(Vec<(&str, String)>, String)]) -> String {
 /// Shows the plan: on stdout as the result, or with -o json on stderr, for the person `asking`.
 pub(super) fn show_plan(plan: &mirror::Plan, output: Output, asking: bool) {
     if output == Output::Text {
-        print!("{}", plan_text(plan, true));
+        print!("{}", plan_text(plan, Stdio::Stdout));
     } else if asking {
-        eprint!("{}", plan_text(plan, false));
+        eprint!("{}", plan_text(plan, Stdio::Stderr));
     }
 }
 
@@ -291,15 +291,8 @@ pub(super) fn with_plan(plan: &mirror::Plan, fields: serde_json::Value) -> serde
 }
 
 /// The plan's changes, a line each, then its summary; coloured for stdout or for stderr.
-fn plan_text(plan: &mirror::Plan, stdout: bool) -> String {
-    let paint = |style: console::Style, text: &str| {
-        let style = if stdout {
-            style.for_stdout()
-        } else {
-            style.for_stderr()
-        };
-        style.apply_to(text).to_string()
-    };
+fn plan_text(plan: &mirror::Plan, stream: Stdio) -> String {
+    let paint = |style: console::Style, text: &str| stream.on(style).apply_to(text).to_string();
     let dim = |text: &str| paint(console::Style::new().dim(), text);
     let groups = [
         (paint(theme::accent(), "+"), &plan.new, "new"),
@@ -379,7 +372,7 @@ mod tests {
             removed: (0..3).map(change).collect(),
             ..Default::default()
         };
-        let text = plan_text(&plan, true);
+        let text = plan_text(&plan, Stdio::Stdout);
 
         assert_eq!(text.matches(" new\n").count(), LISTED + 1);
         assert!(text.contains("… and 5 more new"));
@@ -462,7 +455,7 @@ mod tests {
             unchanged_count: 4,
             ..Default::default()
         };
-        let text = plan_text(&plan, true);
+        let text = plan_text(&plan, Stdio::Stdout);
         assert!(!text.contains("old-0.bundle"));
         assert!(text.contains("1 new, 0 changed, 4 unchanged, 2 only in the bucket ·"));
         assert!(text.contains("--delete removes them"));
@@ -473,7 +466,7 @@ mod tests {
             ..Default::default()
         };
         assert!(
-            plan_text(&nothing, true)
+            plan_text(&nothing, Stdio::Stdout)
                 .starts_with("Nothing to do: all 4 files match, 2 only in the bucket\n")
         );
     }

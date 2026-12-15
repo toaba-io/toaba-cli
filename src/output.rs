@@ -2,7 +2,7 @@
 //! to stdout alone; messages for people stay on stderr.
 
 use std::fmt::Display;
-use std::sync::atomic::AtomicBool;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use chrono::{DateTime, Utc};
@@ -14,6 +14,23 @@ use crate::theme;
 /// Set while a command has cleaning up to do on Ctrl+C, which it then handles itself. Otherwise
 /// Ctrl+C stops the CLI at once.
 pub static CLEANS_UP_ON_CTRL_C: AtomicBool = AtomicBool::new(false);
+
+/// Runs `work` with Ctrl+C left to the caller: `None` when Ctrl+C came first.
+pub async fn until_ctrl_c<T>(work: impl Future<Output = T>) -> Option<T> {
+    CLEANS_UP_ON_CTRL_C.store(true, Ordering::Relaxed);
+    let done = tokio::select! {
+        done = work => Some(done),
+        _ = tokio::signal::ctrl_c() => None,
+    };
+    CLEANS_UP_ON_CTRL_C.store(false, Ordering::Relaxed);
+    done
+}
+
+/// Stops the CLI as Ctrl+C does, giving back the cursor a picker or a bar hides.
+pub fn exit_interrupted() -> ! {
+    let _ = console::Term::stderr().show_cursor();
+    std::process::exit(130)
+}
 
 #[derive(Clone, Copy, PartialEq, Eq, clap::ValueEnum)]
 pub enum Output {
@@ -48,6 +65,51 @@ impl std::fmt::Display for Reported {
 
 impl std::error::Error for Reported {}
 
+#[derive(Debug)]
+pub struct Unsettled {
+    pub message: String,
+    pub idempotency_key: String,
+}
+
+impl std::fmt::Display for Unsettled {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.message)
+    }
+}
+
+impl std::error::Error for Unsettled {}
+
+/// Shows `err` on stderr, and with -o json on stdout too, so stdout always holds JSON.
+pub fn fail(err: &anyhow::Error, output: Output) {
+    eprintln!("Error: {err:?}");
+    if output == Output::Json {
+        let _ = print_json(&error_object(err));
+    }
+}
+
+pub fn error_object(err: &anyhow::Error) -> serde_json::Value {
+    let mut object = serde_json::json!({ "error": format!("{err:#}") });
+    if let Some(unsettled) = err.downcast_ref::<Unsettled>() {
+        object["idempotency_key"] = unsettled.idempotency_key.clone().into();
+    }
+    object
+}
+
+#[derive(Clone, Copy)]
+pub enum Stdio {
+    Stdout,
+    Stderr,
+}
+
+impl Stdio {
+    pub fn on(self, style: console::Style) -> console::Style {
+        match self {
+            Stdio::Stdout => style.for_stdout(),
+            Stdio::Stderr => style.for_stderr(),
+        }
+    }
+}
+
 /// The widest of `header` and `values`, in terminal cells, to line up a column. An emoji or a CJK
 /// character takes two cells, so widths are measured as displayed, not by counting characters.
 pub fn width<S: AsRef<str>>(header: &str, values: impl IntoIterator<Item = S>) -> usize {
@@ -61,8 +123,23 @@ pub fn width<S: AsRef<str>>(header: &str, values: impl IntoIterator<Item = S>) -
 
 /// `text` with each control character, such as an escape or a line break, replaced by \u{fffd}.
 pub fn plain(text: &str) -> String {
+    controls_replaced(text, &[])
+}
+
+/// `text` with each control character but line breaks and tabs replaced by \u{fffd}.
+pub fn printable(text: &str) -> String {
+    controls_replaced(text, &['\n', '\t'])
+}
+
+fn controls_replaced(text: &str, kept: &[char]) -> String {
     text.chars()
-        .map(|c| if c.is_control() { '\u{fffd}' } else { c })
+        .map(|c| {
+            if c.is_control() && !kept.contains(&c) {
+                '\u{fffd}'
+            } else {
+                c
+            }
+        })
         .collect()
 }
 

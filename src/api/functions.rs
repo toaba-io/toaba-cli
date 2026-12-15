@@ -1,7 +1,16 @@
+use std::time::Duration;
+
 use chrono::{DateTime, Utc};
+use reqwest::Method;
 use serde::{Deserialize, Serialize};
 
-use super::{Client, answered, plain, plain_opt};
+use super::{
+    Client, Data, Error, RETRY_DELAY, answered, decode, gateway_failed, plain, plain_opt, resent,
+};
+
+const INVOKE_TIMEOUT: Duration = Duration::from_secs(if cfg!(test) { 2 } else { 130 });
+
+const STILL_RUNNING_POLLS: usize = 26;
 
 impl Client {
     pub async fn upload_bundle(
@@ -50,6 +59,45 @@ impl Client {
             .await
     }
 
+    pub async fn invoke_function(
+        &self,
+        app_id: &str,
+        channel: &str,
+        invocation: &InvokeFunction,
+    ) -> anyhow::Result<FunctionInvocation> {
+        let path = format!("{}/invocations", channel_path(app_id, channel));
+        let mut answer = self.invoke_once(&path, invocation).await?;
+        for _ in 0..STILL_RUNNING_POLLS {
+            if !answer.still_running() {
+                break;
+            }
+            tokio::time::sleep(RETRY_DELAY * 5).await;
+            answer = self.invoke_once(&path, invocation).await?;
+        }
+        Ok(answer)
+    }
+
+    async fn invoke_once(
+        &self,
+        path: &str,
+        invocation: &InvokeFunction,
+    ) -> anyhow::Result<FunctionInvocation> {
+        let send = || {
+            self.send_keyed(
+                Method::POST,
+                path,
+                &[],
+                Some(invocation),
+                None,
+                INVOKE_TIMEOUT,
+            )
+        };
+        let response = resent(send, gateway_failed).await?;
+        Ok(decode::<Data<FunctionInvocation>>(response, path)
+            .await?
+            .data)
+    }
+
     pub async fn delete_functions_deployment(
         &self,
         app_id: &str,
@@ -64,6 +112,54 @@ impl Client {
 
 fn channel_path(app_id: &str, channel: &str) -> String {
     format!("/v1/functions/apps/{app_id}/channels/{channel}")
+}
+
+pub fn may_have_run(err: &anyhow::Error) -> bool {
+    match (
+        err.downcast_ref::<Error>(),
+        err.downcast_ref::<reqwest::Error>(),
+    ) {
+        (Some(answer), _) => answer.status.is_server_error(),
+        (None, Some(err)) => !err.is_connect(),
+        (None, None) => false,
+    }
+}
+
+#[derive(Serialize)]
+pub struct InvokeFunction {
+    pub player_id: String,
+    pub function: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub data: Option<serde_json::Value>,
+    pub idempotency_key: String,
+}
+
+#[derive(Debug, Deserialize, Serialize)]
+pub struct FunctionInvocation {
+    #[serde(deserialize_with = "plain")]
+    pub request_id: String,
+    pub status: u16,
+    #[serde(deserialize_with = "plain_opt")]
+    pub error: Option<String>,
+    pub duration_ms: f64,
+    pub content_type: Option<String>,
+    pub body: String,
+    pub state_changed: Option<Vec<String>>,
+    pub idempotency_key: String,
+    pub logs: Option<Vec<LogLine>>,
+}
+
+impl FunctionInvocation {
+    pub fn still_running(&self) -> bool {
+        self.error.as_deref() == Some("idempotency_key_in_use")
+    }
+}
+
+#[derive(Debug, Deserialize, Serialize)]
+pub struct LogLine {
+    pub time: DateTime<Utc>,
+    pub level: String,
+    pub message: String,
 }
 
 #[derive(Serialize)]
@@ -124,6 +220,8 @@ pub struct Call {
     pub duration_ms: f64,
     #[serde(deserialize_with = "plain_opt")]
     pub error: Option<String>,
+    #[serde(default)]
+    pub invoked: bool,
 }
 
 #[derive(Debug, PartialEq, Deserialize, Serialize)]

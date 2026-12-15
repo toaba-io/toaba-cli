@@ -2,9 +2,11 @@
 
 mod build;
 mod dev;
+mod invoke;
 mod logs;
 
 use std::collections::BTreeSet;
+use std::io::IsTerminal as _;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
@@ -50,6 +52,24 @@ pub enum Command {
     ///
     /// Runs until Ctrl+C. A channel without functions of its own shows main's.
     Logs(LogsArgs),
+    /// Run a function as one of your players and print its answer and log lines
+    ///
+    /// The call runs as the game makes it: what it changes in the player's state stays changed,
+    /// and it shows in `toaba functions logs`. The answer's body goes to stdout, the call and its
+    /// log lines to stderr. Exits with code 1 when the function answers with a status outside
+    /// 2xx.
+    ///
+    /// With -o json it prints one object: channel, function, player_id, request_id, status, error
+    /// (the call's error code), duration_ms, content_type, body (the answer as text),
+    /// state_changed, idempotency_key, and logs (null when the log lines could not be collected).
+    /// When the call can't be made it exits with code 1 and prints an object with error, and with
+    /// idempotency_key when the call may have run.
+    ///
+    /// `toaba functions status --channel <CHANNEL>` lists the paths a channel serves.
+    ///
+    /// For example: `toaba functions invoke level_up --player player_01jfc3x8kq2w7v9m4t6r5yzh0a
+    /// --channel dev --data '{"unit":"unit_017"}'`
+    Invoke(InvokeArgs),
     /// Deploy again the functions that served a channel before the ones serving it now
     Rollback(ChangeArgs),
     /// Deploy the functions serving one channel to another, main by default
@@ -91,6 +111,33 @@ pub struct LogsArgs {
     /// The channel
     #[arg(long, value_parser = target::slug("channel"))]
     channel: String,
+    #[command(flatten)]
+    app: AppArg,
+}
+
+#[derive(clap::Args)]
+pub struct InvokeArgs {
+    /// The function's path as the game calls it, such as level_up or shop/42; a leading / is
+    /// optional, route values may use %XX escapes, and ?, # and \ are refused, so values outside
+    /// the route go in --data
+    function: String,
+    /// The id of the player the function runs as; the dashboard's Players page lists your
+    /// players and their ids
+    #[arg(long, value_name = "PLAYER_ID")]
+    player: String,
+    /// The player's channel; the dashboard's Players page moves a player to another channel
+    #[arg(long, value_parser = target::slug("channel"))]
+    channel: String,
+    /// The call's JSON body: the JSON itself, @ followed by a file's path, or - for stdin
+    /// [default: no body]
+    #[arg(long, value_name = "JSON")]
+    data: Option<String>,
+    /// The call's idempotency key, 1 to 255 visible ASCII characters; pass your own to run a call
+    /// again safely. Running again within 24 hours with the same key, player, function and data
+    /// answers the first run's saved answer, with error replayed, and runs nothing; the same key
+    /// with other data answers 422 idempotency_key_reused [default: a new key]
+    #[arg(long, value_name = "KEY")]
+    idempotency_key: Option<String>,
     #[command(flatten)]
     app: AppArg,
 }
@@ -156,6 +203,14 @@ pub async fn run(command: Command, output: Output) -> anyhow::Result<()> {
         Command::Logs(args) => {
             let target = target::app(args.app).await?;
             logs::run(&target, &args.channel, output).await
+        }
+        Command::Invoke(args) => {
+            let stdin = std::io::stdin();
+            let request = invoke::request(&args, (!stdin.is_terminal()).then_some(stdin))?;
+            let target = target::app(args.app).await?;
+            let stdout = std::io::stdout();
+            let terminal = stdout.is_terminal();
+            invoke::run(&target, &args.channel, &request, output, stdout, terminal).await
         }
         Command::Status(args) => {
             let target = target::app(args.app).await?;

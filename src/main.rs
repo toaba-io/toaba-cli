@@ -57,8 +57,8 @@ enum Command {
         #[command(subcommand)]
         command: commands::game_data::Command,
     },
-    /// Your app's functions: deploy them to a channel, stream their calls and logs, roll back,
-    /// promote
+    /// Your app's functions: deploy them to a channel, invoke them, stream their calls and logs,
+    /// roll back, promote
     Functions {
         #[command(subcommand)]
         command: commands::functions::Command,
@@ -74,8 +74,7 @@ async fn main() -> ExitCode {
         while tokio::signal::ctrl_c().await.is_ok() {
             if deferred || !output::CLEANS_UP_ON_CTRL_C.load(Ordering::Relaxed) {
                 progress::clear();
-                let _ = console::Term::stderr().show_cursor();
-                std::process::exit(130);
+                output::exit_interrupted();
             }
             deferred = true;
         }
@@ -94,14 +93,9 @@ async fn main() -> ExitCode {
     match result {
         Ok(()) => ExitCode::SUCCESS,
         Err(err) => {
-            // A command that has already shown what went wrong just exits. Otherwise people get
-            // the error on stderr, and with -o json scripts get it on stdout too, so stdout always
-            // holds JSON.
+            // A command that has already shown what went wrong just exits.
             if !err.is::<output::Reported>() {
-                eprintln!("Error: {err:?}");
-                if cli.output == output::Output::Json {
-                    let _ = output::print_json(&serde_json::json!({ "error": format!("{err:#}") }));
-                }
+                output::fail(&err, cli.output);
             }
             ExitCode::FAILURE
         }
