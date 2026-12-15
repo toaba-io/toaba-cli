@@ -15,7 +15,7 @@ use serde::Serialize;
 use crate::api::{self, Call, Log};
 use crate::output::{Output, clock, lines, pad};
 use crate::target::Target;
-use crate::theme;
+use crate::{progress, theme};
 
 /// A ping arrives every 15 seconds, so a stream that has sent nothing by then is gone.
 const CONNECT: Duration = Duration::from_secs(20);
@@ -86,25 +86,24 @@ pub fn quiet(result: anyhow::Result<()>) -> anyhow::Result<()> {
 
 pub fn show(feed: Feed, channel: &str, listening: &str, output: Output) -> anyhow::Result<()> {
     let now = Utc::now();
+    let tell = |text: &str| {
+        progress::above(|| eprintln!("{}", note(&now, text)));
+        Ok(())
+    };
     match feed {
-        Feed::Listening => eprintln!("{}", note(&now, listening)),
-        Feed::Lost => eprintln!(
-            "{}",
-            note(
-                &now,
-                &format!("the connection to channel {channel} dropped, reconnecting…")
-            )
-        ),
-        Feed::Back => eprintln!(
-            "{}",
-            note(&now, &format!("connected again to channel {channel}"))
-        ),
-        Feed::Event(event) => out(&match output {
-            Output::Json => serde_json::to_string(&event)?,
-            Output::Text => line(&event),
-        })?,
+        Feed::Listening => tell(listening),
+        Feed::Lost => tell(&format!(
+            "the connection to channel {channel} dropped, reconnecting…"
+        )),
+        Feed::Back => tell(&format!("connected again to channel {channel}")),
+        Feed::Event(event) => {
+            let line = match output {
+                Output::Json => serde_json::to_string(&event)?,
+                Output::Text => line(&event),
+            };
+            Ok(progress::above(|| out(&line))?)
+        }
     }
-    Ok(())
 }
 
 pub fn out(line: &str) -> std::io::Result<()> {

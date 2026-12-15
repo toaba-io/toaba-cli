@@ -147,6 +147,7 @@ async fn build(project: &Path) -> anyhow::Result<Vec<u8>> {
         .arg(project)
         .args(["--configuration", "Release", "--nologo", "--output"])
         .arg(out.path())
+        .stdin(std::process::Stdio::null())
         .kill_on_drop(true);
     CLEANS_UP_ON_CTRL_C.store(true, Ordering::Relaxed);
     let built = tokio::select! {

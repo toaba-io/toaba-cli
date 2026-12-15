@@ -9,6 +9,7 @@ use std::time::{Duration, Instant};
 use anyhow::Context as _;
 use chrono::{DateTime, Utc};
 use futures_util::stream::{self, Stream, StreamExt, TryStreamExt};
+use indicatif::{HumanBytes, ProgressBar};
 use notify_debouncer_full::notify::event::{CreateKind, ModifyKind, RemoveKind};
 use notify_debouncer_full::notify::{EventKind, RecommendedWatcher, RecursiveMode};
 use notify_debouncer_full::{DebounceEventResult, Debouncer, RecommendedCache, new_debouncer};
@@ -20,7 +21,7 @@ use crate::api;
 use crate::output::{Output, bold, clock, few, lines, plain, row, short_hash, took};
 use crate::prompt::YesArg;
 use crate::target::Target;
-use crate::theme;
+use crate::{progress, theme};
 
 const QUIET: Duration = Duration::from_millis(300);
 
@@ -83,7 +84,7 @@ pub async fn run(
     let main = main.map(|main| main.functions).unwrap_or_default();
     let (project, name, main) = (&project, &name, &main);
     let reports = builds(changes, move || {
-        deploy(target, project, name, channel, main)
+        deploy(target, project, name, channel, main, output)
     })
     .map(|report| show(&report, name, channel, output));
     let listening = format!("listening on channel {channel}, Ctrl+C to stop");
@@ -210,10 +211,15 @@ async fn deploy(
     name: &str,
     channel: &str,
     main: &[String],
+    output: Output,
 ) -> Report {
     let since = Instant::now();
-    match build::built(project, name).await {
-        Ok(bundle) => shipped(target, channel, main, bundle, since)
+    let line = match output {
+        Output::Text => progress::ticking(format!("Building {name}…")),
+        Output::Json => ProgressBar::hidden(),
+    };
+    let report = match build::built(project, name).await {
+        Ok(bundle) => shipped(target, channel, main, bundle, since, &line)
             .await
             .unwrap_or_else(|err| Report::DeployFailed {
                 error: format!("{err:#}"),
@@ -221,7 +227,9 @@ async fn deploy(
         Err(err) => Report::BuildFailed {
             errors: err.root_cause().to_string().lines().map(plain).collect(),
         },
-    }
+    };
+    line.finish_and_clear();
+    report
 }
 
 async fn shipped(
@@ -230,6 +238,7 @@ async fn shipped(
     main: &[String],
     bundle: build::Bundle,
     since: Instant,
+    line: &ProgressBar,
 ) -> anyhow::Result<Report> {
     let own = target
         .client
@@ -243,7 +252,10 @@ async fn shipped(
     let before = own
         .and_then(|own| own.serving)
         .map_or_else(|| main.to_vec(), |serving| serving.functions);
+    let size = HumanBytes(bundle.zip.len() as u64);
+    progress::step(line, format!("Uploading {size}…"));
     let sha256 = upload(target, channel, bundle.zip).await?.bundle_sha256;
+    progress::step(line, format!("Starting {}…", short_hash(&sha256)));
     Ok(match live(target, channel, &sha256).await {
         Ok(_) => Report::Deployed {
             sha256,
@@ -260,8 +272,14 @@ async fn shipped(
 
 fn show(report: &Report, name: &str, channel: &str, output: Output) -> anyhow::Result<()> {
     match output {
-        Output::Json => out(&serde_json::to_string(report)?)?,
-        Output::Text => eprintln!("{}", report_line(&Utc::now(), name, channel, report)),
+        Output::Json => {
+            let json = serde_json::to_string(report)?;
+            progress::above(|| out(&json))?;
+        }
+        Output::Text => {
+            let line = report_line(&Utc::now(), name, channel, report);
+            progress::above(|| eprintln!("{line}"));
+        }
     }
     Ok(())
 }

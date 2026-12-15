@@ -73,6 +73,7 @@ async fn main() -> ExitCode {
         let mut deferred = false;
         while tokio::signal::ctrl_c().await.is_ok() {
             if deferred || !output::CLEANS_UP_ON_CTRL_C.load(Ordering::Relaxed) {
+                progress::clear();
                 let _ = console::Term::stderr().show_cursor();
                 std::process::exit(130);
             }

@@ -1,6 +1,7 @@
 //! One spinner line that follows a command's steps and ends as its result, in the brand's colours.
 //! indicatif hides it when stderr isn't a terminal.
 
+use std::borrow::Cow;
 use std::sync::Mutex;
 use std::time::Duration;
 
@@ -12,9 +13,24 @@ use crate::{output, theme};
 static CURRENT: Mutex<Option<ProgressBar>> = Mutex::new(None);
 
 /// Starts the line, spinning beside `message`.
-pub fn start(message: impl Into<std::borrow::Cow<'static, str>>) -> ProgressBar {
+pub fn start(message: impl Into<Cow<'static, str>>) -> ProgressBar {
+    spin("{spinner} {msg}", message)
+}
+
+/// Starts the line, spinning beside `message` and how long its step has run.
+pub fn ticking(message: impl Into<Cow<'static, str>>) -> ProgressBar {
+    spin("{spinner} {msg} {elapsed:.dim}", message)
+}
+
+/// Moves the line on to the next step, timed from now.
+pub fn step(line: &ProgressBar, message: impl Into<Cow<'static, str>>) {
+    line.reset_elapsed();
+    line.set_message(message);
+}
+
+fn spin(template: &str, message: impl Into<Cow<'static, str>>) -> ProgressBar {
     let line = ProgressBar::new_spinner()
-        .with_style(spinner("{spinner} {msg}"))
+        .with_style(spinner(template))
         .with_message(message);
     line.enable_steady_tick(Duration::from_millis(100));
     show(line)
@@ -32,9 +48,16 @@ fn show(line: ProgressBar) -> ProgressBar {
 
 /// Prints a line for the person while work goes on: above the line or bar on screen, if any.
 pub fn note(message: &str) {
-    match &*CURRENT.lock().expect("no panics") {
-        Some(line) if !line.is_finished() && !line.is_hidden() => line.println(message),
-        _ => eprintln!("{message}"),
+    above(|| eprintln!("{message}"));
+}
+
+/// Runs `print` with the line or bar on screen, if any, out of its way, so what it prints to
+/// stdout or stderr lands above it.
+pub fn above<R>(print: impl FnOnce() -> R) -> R {
+    let current = CURRENT.lock().expect("no panics").clone();
+    match current {
+        Some(line) if !line.is_finished() && !line.is_hidden() => line.suspend(print),
+        _ => print(),
     }
 }
 
@@ -106,4 +129,19 @@ fn bytes(label: &str) -> ProgressStyle {
     ))
     .expect("the template is valid")
     .progress_chars("━━─")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_step_renames_the_line_and_times_it_afresh() {
+        let line = ProgressBar::hidden().with_message("Building Functions…");
+        std::thread::sleep(Duration::from_millis(50));
+        step(&line, "Uploading 60.91 KiB…");
+        assert_eq!(line.message(), "Uploading 60.91 KiB…");
+        assert!(line.elapsed() < Duration::from_millis(50));
+        assert_eq!(above(|| 7), 7);
+    }
 }
