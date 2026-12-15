@@ -266,13 +266,13 @@ pub fn line(event: &Event, stream: Stdio) -> String {
                 .error
                 .as_deref()
                 .map_or(String::new(), |error| format!("   {error}"));
-            let invoked = if call.invoked {
-                format!("   {}", stream.on(theme::track()).apply_to("invoked"))
+            let manual = if call.manual {
+                format!("   {}", stream.on(theme::track()).apply_to("manual"))
             } else {
                 String::new()
             };
             format!(
-                "{}{}   {:.0} ms{error}{invoked}",
+                "{}{}   {:.0} ms{error}{manual}",
                 lead(&call.time, call.function.as_deref(), stream),
                 status(call.status, stream),
                 call.duration_ms
@@ -341,7 +341,7 @@ mod tests {
             status,
             duration_ms: 12.4,
             error: error.map(Into::into),
-            invoked: false,
+            manual: false,
         })
     }
 
@@ -411,13 +411,13 @@ mod tests {
             line(&call(Some("a_much_longer_function_name"), 200, None)),
             format!("{at}  a_much_longer_function_name   200   12 ms")
         );
-        let Event::Call(mut invoked) = call(Some("level_up"), 409, Some("not_enough_gold")) else {
+        let Event::Call(mut manual) = call(Some("level_up"), 409, Some("not_enough_gold")) else {
             unreachable!()
         };
-        invoked.invoked = true;
+        manual.manual = true;
         assert_eq!(
-            line(&Event::Call(invoked)),
-            format!("{at}  level_up           409   12 ms   not_enough_gold   invoked")
+            line(&Event::Call(manual)),
+            format!("{at}  level_up           409   12 ms   not_enough_gold   manual")
         );
     }
 
@@ -460,15 +460,15 @@ mod tests {
             serde_json::to_value(call(None, 200, None)).unwrap()["event"],
             "call"
         );
-        let invoked = CALL.replace(r#""error":null"#, r#""error":null,"invoked":true"#);
-        for (data, invoked) in [(CALL, false), (invoked.as_str(), true)] {
+        let manual = CALL.replace(r#""error":null"#, r#""error":null,"manual":true"#);
+        for (data, manual) in [(CALL, false), (manual.as_str(), true)] {
             let event = Event::Call(serde_json::from_str(data).unwrap());
             assert_eq!(
                 serde_json::to_value(&event).unwrap(),
                 json!({
                     "event": "call", "time": "2026-12-14T12:04:52.123Z", "request_id": "r1",
                     "function": "summon", "status": 200, "duration_ms": 38.2, "error": null,
-                    "invoked": invoked,
+                    "manual": manual,
                 })
             );
         }

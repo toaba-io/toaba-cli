@@ -171,7 +171,7 @@ fn text(answer: &api::FunctionInvocation, function: &str, now: &DateTime<Utc>) -
         status: answer.status,
         duration_ms: answer.duration_ms,
         error: answer.error.clone(),
-        invoked: false,
+        manual: false,
     });
     let logs = match &answer.logs {
         Some(logs) => logs

@@ -221,7 +221,7 @@ pub struct Call {
     #[serde(deserialize_with = "plain_opt")]
     pub error: Option<String>,
     #[serde(default)]
-    pub invoked: bool,
+    pub manual: bool,
 }
 
 #[derive(Debug, PartialEq, Deserialize, Serialize)]
