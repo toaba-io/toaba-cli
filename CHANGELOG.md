@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.6.0
 
 - `toaba game-data generate` says what the generated code holds and what changed.
 
