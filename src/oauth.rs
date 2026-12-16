@@ -3,15 +3,18 @@
 //! (RFC 7009). The crate revokes only over HTTPS, as RFC 7009 asks, so against a plain-HTTP
 //! local stack a login can't be ended on Toaba; the CLI still forgets it.
 
+use std::future::Future;
+use std::pin::Pin;
 use std::time::Duration;
 
 use anyhow::{Context as _, anyhow, bail};
 use chrono::Utc;
 use oauth2::basic::{BasicClient, BasicErrorResponseType, BasicTokenResponse};
 use oauth2::{
-    ClientId, DeviceAuthorizationUrl, DeviceCodeErrorResponseType, EndpointNotSet, EndpointSet,
-    RefreshToken, RequestTokenError, RevocationUrl, StandardDeviceAuthorizationResponse,
-    StandardRevocableToken, TokenResponse, TokenUrl,
+    AsyncHttpClient, ClientId, DeviceAuthorizationUrl, DeviceCodeErrorResponseType, EndpointNotSet,
+    EndpointSet, HttpClientError, HttpRequest, HttpResponse, RefreshToken, RequestTokenError,
+    RevocationUrl, StandardDeviceAuthorizationResponse, StandardRevocableToken, TokenResponse,
+    TokenUrl,
 };
 
 use crate::{api, config};
@@ -26,6 +29,36 @@ fn client(api_url: &str) -> anyhow::Result<Client> {
         ))?)
         .set_revocation_url(RevocationUrl::new(format!("{api_url}/oauth/revoke"))?)
         .set_token_uri(TokenUrl::new(format!("{api_url}/oauth/token"))?))
+}
+
+/// The CLI's HTTP client, sending the crate's requests.
+struct Http(reqwest::Client);
+
+impl Http {
+    fn new() -> anyhow::Result<Self> {
+        Ok(Self(api::http()?))
+    }
+}
+
+impl<'c> AsyncHttpClient<'c> for Http {
+    type Error = HttpClientError<reqwest::Error>;
+    type Future = Pin<Box<dyn Future<Output = Result<HttpResponse, Self::Error>> + Send + 'c>>;
+
+    fn call(&'c self, request: HttpRequest) -> Self::Future {
+        Box::pin(async move {
+            let response = self
+                .0
+                .execute(request.try_into().map_err(Box::new)?)
+                .await
+                .map_err(Box::new)?;
+            let status = response.status();
+            let headers = response.headers().clone();
+            let mut answer = HttpResponse::new(response.bytes().await.map_err(Box::new)?.to_vec());
+            *answer.status_mut() = status;
+            *answer.headers_mut() = headers;
+            Ok(answer)
+        })
+    }
 }
 
 /// A device login, waiting for the person to approve it.
@@ -56,7 +89,7 @@ impl DeviceLogin {
 pub async fn start_device_login(api_url: &str) -> anyhow::Result<DeviceLogin> {
     let details = client(api_url)?
         .exchange_device_code()
-        .request_async(&api::http()?)
+        .request_async(&Http::new()?)
         .await
         .context("couldn't start the login")?;
     Ok(DeviceLogin {
@@ -68,7 +101,7 @@ pub async fn start_device_login(api_url: &str) -> anyhow::Result<DeviceLogin> {
 /// Waits for the person to approve the login, polling as often as Toaba allows, and answers its
 /// tokens.
 pub async fn wait_for_approval(login: &DeviceLogin) -> anyhow::Result<config::Tokens> {
-    let http = api::http()?;
+    let http = Http::new()?;
     let result = client(&login.api_url)?
         .exchange_device_access_token(&login.details)
         .request_async(&http, tokio::time::sleep, None)
@@ -95,7 +128,7 @@ pub async fn refresh(
 ) -> anyhow::Result<config::Tokens> {
     let result = client(api_url)?
         .exchange_refresh_token(&RefreshToken::new(refresh_token.to_string()))
-        .request_async(&api::http()?)
+        .request_async(&Http::new()?)
         .await;
     match result {
         Ok(token) => tokens(&token, Some(refresh_token)),
@@ -117,7 +150,7 @@ pub async fn revoke(api_url: &str, refresh_token: &str) -> anyhow::Result<()> {
     let token = StandardRevocableToken::RefreshToken(RefreshToken::new(refresh_token.to_string()));
     client(api_url)?
         .revoke_token(token)?
-        .request_async(&api::http()?)
+        .request_async(&Http::new()?)
         .await?;
     Ok(())
 }
