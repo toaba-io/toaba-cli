@@ -2,9 +2,10 @@
 //! clients read.
 
 use anyhow::{Context as _, bail};
+use chrono::{DateTime, Utc};
 use reqwest::header::LOCATION;
 use reqwest::{Method, Response};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 
 use super::{Client, DOWNLOAD_TIMEOUT, Data, TIMEOUT};
 use crate::target::is_slug;
@@ -117,6 +118,24 @@ pub struct GameCode {
     pub bookmark: String,
     pub definitions_sha256: String,
     pub files: Vec<CodeFile>,
+    pub deploy_time: Option<DateTime<Utc>>,
+    pub summary: CodeSummary,
+}
+
+/// The types the generated code holds, as the generated file's `// Summary: ` line names them.
+#[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
+pub struct CodeSummary {
+    pub types: Vec<CodeType>,
+}
+
+#[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
+pub struct CodeType {
+    pub name: String,
+    pub kind: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ownable: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub counters: Option<Vec<String>>,
 }
 
 #[derive(Debug, Deserialize)]

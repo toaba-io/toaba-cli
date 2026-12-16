@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- `toaba game-data generate` says what the generated code holds and what changed.
+
 ## 0.5.0
 
 - `toaba functions invoke` runs a function as a player and prints its answer and logs.

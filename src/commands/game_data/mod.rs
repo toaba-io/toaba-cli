@@ -2,6 +2,7 @@
 //! written as the Unity editor does.
 
 mod download;
+mod summary;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs::File;
@@ -14,7 +15,9 @@ use console::style;
 use serde_json::json;
 use tempfile::NamedTempFile;
 
-use crate::output::{LISTED, Output, Reported, bold, few, listing, pad, plain, print_json, width};
+use crate::output::{
+    LISTED, Output, Reported, ago, bold, few, listing, pad, plain, print_json, width,
+};
 use crate::target::{self, AppArg, Target};
 use crate::{api, progress, theme};
 
@@ -31,7 +34,9 @@ pub enum Command {
     /// Write the code generated from a channel's game data into a folder
     ///
     /// Rewrites the .g.cs files that changed and deletes the other .g.cs files in the folder
-    /// itself. --check writes nothing and exits with code 1 when the files would change.
+    /// itself. --check writes nothing and exits with code 1 when the files would change. Prints
+    /// how many types of each kind the code holds and what changed since the code in the folder
+    /// was generated.
     Generate {
         #[command(flatten)]
         args: GenerateArgs,
@@ -131,8 +136,8 @@ pub async fn run(command: Command, output: Output) -> anyhow::Result<()> {
         Command::Generate { args, app } => {
             // Found before the spinner starts, since finding it may ask which app.
             let target = target::app(app).await?;
-            let (code, changes) = generate(&target, &args).await?;
-            report(&args, &code, &changes, output)
+            let generated = generate(&target, &args).await?;
+            report(&args, &generated, output)
         }
         Command::Download { args, app } => {
             let target = target::app(app).await?;
@@ -141,16 +146,24 @@ pub async fn run(command: Command, output: Output) -> anyhow::Result<()> {
     }
 }
 
-async fn generate(
-    target: &Target,
-    args: &GenerateArgs,
-) -> anyhow::Result<(api::GameCode, Changes)> {
+struct Generated {
+    code: api::GameCode,
+    changes: Changes,
+    since_last: Option<summary::Differences>,
+}
+
+async fn generate(target: &Target, args: &GenerateArgs) -> anyhow::Result<Generated> {
     let code = progress::during("Generating the code…", fetch(target, args)).await?;
-    let changes = plan(&args.out, &code.files)?;
+    let (changes, existing) = plan(&args.out, &code.files)?;
+    let since_last = summary::since_last(&code.files, &existing, &code.summary);
     if !args.check {
         apply(&args.out, &code.files, &changes)?;
     }
-    Ok((code, changes))
+    Ok(Generated {
+        code,
+        changes,
+        since_last,
+    })
 }
 
 async fn game_client(target: &Target) -> anyhow::Result<(api::Client, String)> {
@@ -243,9 +256,9 @@ fn explain_code(err: anyhow::Error, args: &GenerateArgs, refused: &str) -> anyho
     }
 }
 
-/// What writing `files` into `out` changes. Fails, before anything is written, when a path isn't
-/// a generated file inside `out`.
-fn plan(out: &Path, files: &[api::CodeFile]) -> anyhow::Result<Changes> {
+/// What writing `files` into `out` changes, and the bytes of each already there. Fails, before
+/// anything is written, when a path isn't a generated file inside `out`.
+fn plan(out: &Path, files: &[api::CodeFile]) -> anyhow::Result<(Changes, Vec<Option<Vec<u8>>>)> {
     if let Some(file) = files.iter().find(|file| !generated(&file.path)) {
         bail!(
             "Toaba's answer names {:?}, which isn't a {GENERATED} file inside {}, so nothing was \
@@ -258,26 +271,34 @@ fn plan(out: &Path, files: &[api::CodeFile]) -> anyhow::Result<Changes> {
     let removed = top_level(out)?
         .into_iter()
         .filter(|name| name.ends_with(GENERATED) && !answered.contains(name.as_str()))
-        .map(|name| Ok((name, Change::Removed)));
-    files
+        .map(|name| (name, Change::Removed));
+    let existing = files
         .iter()
-        .filter_map(|file| {
-            change(out, file)
-                .map(|change| change.map(|change| (file.path.clone(), change)))
-                .transpose()
-        })
+        .map(|file| existing(&out.join(&file.path)))
+        .collect::<anyhow::Result<Vec<_>>>()?;
+    let changes = files
+        .iter()
+        .zip(&existing)
+        .filter_map(|(file, bytes)| Some((file.path.clone(), change(file, bytes.as_deref())?)))
         .chain(removed)
-        .collect()
+        .collect();
+    Ok((changes, existing))
 }
 
-/// What writing `file` into `out` does, or `None` when it's there already.
-fn change(out: &Path, file: &api::CodeFile) -> anyhow::Result<Option<Change>> {
-    let target = out.join(&file.path);
-    match std::fs::read(&target) {
-        Ok(bytes) if bytes == file.content.as_bytes() => Ok(None),
-        Ok(_) => Ok(Some(Change::Changed)),
-        Err(err) if err.kind() == ErrorKind::NotFound => Ok(Some(Change::New)),
-        Err(err) => Err(err).with_context(|| format!("couldn't read {}", target.display())),
+fn existing(path: &Path) -> anyhow::Result<Option<Vec<u8>>> {
+    match std::fs::read(path) {
+        Ok(bytes) => Ok(Some(bytes)),
+        Err(err) if err.kind() == ErrorKind::NotFound => Ok(None),
+        Err(err) => Err(err).with_context(|| format!("couldn't read {}", path.display())),
+    }
+}
+
+/// What writing `file` over `existing` does, or `None` when it's there already.
+fn change(file: &api::CodeFile, existing: Option<&[u8]>) -> Option<Change> {
+    match existing {
+        Some(bytes) if bytes == file.content.as_bytes() => None,
+        Some(_) => Some(Change::Changed),
+        None => Some(Change::New),
     }
 }
 
@@ -370,15 +391,11 @@ fn delete(path: &Path) -> anyhow::Result<()> {
 }
 
 /// A --check that finds changes fails.
-fn report(
-    args: &GenerateArgs,
-    code: &api::GameCode,
-    changes: &Changes,
-    output: Output,
-) -> anyhow::Result<()> {
+fn report(args: &GenerateArgs, generated: &Generated, output: Output) -> anyhow::Result<()> {
+    let Generated { code, changes, .. } = generated;
     let failed = args.check && !changes.is_empty();
     match (output, failed) {
-        (Output::Json, _) => print_json(&result(args, code, changes))?,
+        (Output::Json, _) => print_json(&result(args, generated))?,
         (_, true) => {
             print!("{}", changes_text(changes));
             eprintln!(
@@ -393,7 +410,27 @@ fn report(
             summary(args, code, changes)
         ),
     }
+    if output == Output::Text {
+        eprint!("{}", holdings(generated));
+    }
     if failed { Err(Reported.into()) } else { Ok(()) }
+}
+
+/// What the code holds, and what changed since the code in the folder was generated.
+fn holdings(generated: &Generated) -> String {
+    let counts = summary::counts(&generated.code.summary);
+    (!counts.is_empty())
+        .then_some(counts)
+        .into_iter()
+        .chain(generated.since_last.as_ref().map(summary::since))
+        .map(|line| format!("  {line}\n"))
+        .collect()
+}
+
+fn deployed(code: &api::GameCode) -> String {
+    code.deploy_time
+        .map(|time| format!(" (deployed {})", ago(&time)))
+        .unwrap_or_default()
 }
 
 fn changes_text(changes: &Changes) -> String {
@@ -425,9 +462,10 @@ fn changes_text(changes: &Changes) -> String {
 
 fn summary(args: &GenerateArgs, code: &api::GameCode, changes: &Changes) -> String {
     let bookmark = bold(&code.bookmark);
+    let deployed = deployed(code);
     let out = args.out.display();
     if changes.is_empty() {
-        return format!("The code of bookmark {bookmark} in {out} is up to date");
+        return format!("The code of bookmark {bookmark}{deployed} in {out} is up to date");
     }
     if args.check {
         return format!(
@@ -445,12 +483,13 @@ fn summary(args: &GenerateArgs, code: &api::GameCode, changes: &Changes) -> Stri
     .map(|(verb, paths)| format!("{verb} {}", few(&paths, ", ")))
     .collect();
     format!(
-        "Generated the code of bookmark {bookmark} in {out}: {}",
+        "Generated the code of bookmark {bookmark}{deployed} in {out}: {}",
         done.join("; ")
     )
 }
 
-fn result(args: &GenerateArgs, code: &api::GameCode, changes: &Changes) -> serde_json::Value {
+fn result(args: &GenerateArgs, generated: &Generated) -> serde_json::Value {
+    let Generated { code, changes, .. } = generated;
     json!({
         "bookmark": code.bookmark,
         "target": code.target,
@@ -460,6 +499,9 @@ fn result(args: &GenerateArgs, code: &api::GameCode, changes: &Changes) -> serde
         "written": paths(changes, WRITTEN),
         "removed": paths(changes, &[Change::Removed]),
         "up_to_date": changes.is_empty(),
+        "deploy_time": code.deploy_time,
+        "summary": code.summary,
+        "since_last_generation": generated.since_last,
     })
 }
 
@@ -502,14 +544,35 @@ mod tests {
         }}}))
     }
 
+    fn gacha() -> Value {
+        json!({ "types": [
+            {"name": "Banner", "kind": "document", "ownable": false, "counters": ["Pity", "PullsToday"]},
+            {"name": "Currency", "kind": "document", "ownable": true, "counters": []},
+            {"name": "Pulls", "kind": "singleton", "ownable": false, "counters": ["FreeToday"]},
+            {"name": "Drop", "kind": "component"},
+            {"name": "Progress", "kind": "player_singleton"},
+            {"name": "Rarity", "kind": "value_set"},
+        ]})
+    }
+
+    fn headed(summary: &Value) -> String {
+        format!(
+            "// <auto-generated>\n// Summary: {summary}\n// </auto-generated>\nclass Hero {{}}\n"
+        )
+    }
+
+    /// The code of bookmark live, deployed two hours ago, holding `gacha()`.
     fn code(files: &[(&str, &str)]) -> ResponseTemplate {
         let files: Vec<Value> = files
             .iter()
             .map(|(path, content)| json!({ "path": path, "content": content }))
             .collect();
+        let deployed = (chrono::Utc::now() - chrono::Duration::hours(2))
+            .to_rfc3339_opts(chrono::SecondsFormat::Secs, true);
         ResponseTemplate::new(200).set_body_json(json!({ "data": {
             "target": "csharp", "format": 1, "bookmark": "live",
             "definitions_sha256": "c41d", "files": files,
+            "deploy_time": deployed, "summary": gacha(),
         }}))
     }
 
@@ -549,10 +612,7 @@ mod tests {
         server
     }
 
-    async fn run_on(
-        server: &MockServer,
-        args: &GenerateArgs,
-    ) -> anyhow::Result<(api::GameCode, Changes)> {
+    async fn run_on(server: &MockServer, args: &GenerateArgs) -> anyhow::Result<Generated> {
         generate(&testing::target(server).await, args).await
     }
 
@@ -566,7 +626,7 @@ mod tests {
         let dir = config::use_test_dir();
         let out = dir.path().join("Assets/Toaba/Generated");
 
-        let (_, changes) = run_on(&server, &args(&out, false)).await.unwrap();
+        let Generated { changes, .. } = run_on(&server, &args(&out, false)).await.unwrap();
         assert_eq!(
             paths(&changes, &[Change::New]),
             ["Hero.g.cs", "Values/Rarity.g.cs"]
@@ -607,7 +667,7 @@ mod tests {
             ..args(dir.path(), true)
         };
 
-        let (code, changes) = run_on(&server, &check).await.unwrap();
+        let generated = run_on(&server, &check).await.unwrap();
         let asked: Vec<String> = server
             .received_requests()
             .await
@@ -616,7 +676,7 @@ mod tests {
             .map(|request| request.url.path().to_string())
             .collect();
         assert_eq!(asked, [KEYS, beta]);
-        let summary = summary(&check, &code, &changes);
+        let summary = summary(&check, &generated.code, &generated.changes);
         assert!(
             summary.contains("`toaba game-data generate --bookmark beta`"),
             "{summary}"
@@ -725,15 +785,15 @@ mod tests {
         put(&out, &[("Hero.g.cs", "class Hero {}"), ("Hero.cs", "mine")]);
         let check = args(&out, true);
 
-        let (code, changes) = run_on(&server, &check).await.unwrap();
-        assert!(report(&check, &code, &changes, Output::Text).is_ok());
+        let generated = run_on(&server, &check).await.unwrap();
+        assert!(report(&check, &generated, Output::Text).is_ok());
 
         put(
             &out,
             &[("Hero.g.cs", "class Hero { old }"), ("Old.g.cs", "x")],
         );
-        let (code, changes) = run_on(&server, &check).await.unwrap();
-        let err = report(&check, &code, &changes, Output::Text).unwrap_err();
+        let generated = run_on(&server, &check).await.unwrap();
+        let err = report(&check, &generated, Output::Text).unwrap_err();
         assert!(err.is::<Reported>());
         assert_eq!(
             fs::read_to_string(out.join("Hero.g.cs")).unwrap(),
@@ -741,15 +801,15 @@ mod tests {
         );
         assert!(out.join("Old.g.cs").exists());
 
-        let summary = summary(&check, &code, &changes);
+        let summary = summary(&check, &generated.code, &generated.changes);
         assert!(
             summary.contains("run `toaba game-data generate` to update it"),
             "{summary}"
         );
 
         let missing = dir.path().join("Missing");
-        let (code, changes) = run_on(&server, &args(&missing, true)).await.unwrap();
-        assert!(report(&args(&missing, true), &code, &changes, Output::Json).is_err());
+        let generated = run_on(&server, &args(&missing, true)).await.unwrap();
+        assert!(report(&args(&missing, true), &generated, Output::Json).is_err());
         assert!(!missing.exists());
     }
 
@@ -900,10 +960,10 @@ mod tests {
         put(dir.path(), &[("Old.g.cs", "x")]);
         let generate = args(dir.path(), false);
 
-        let (code, changes) = run_on(&server, &generate).await.unwrap();
-        assert!(report(&generate, &code, &changes, Output::Json).is_ok());
+        let generated = run_on(&server, &generate).await.unwrap();
+        assert!(report(&generate, &generated, Output::Json).is_ok());
         assert_eq!(
-            result(&generate, &code, &changes),
+            result(&generate, &generated),
             json!({
                 "bookmark": "live",
                 "target": "csharp",
@@ -913,10 +973,75 @@ mod tests {
                 "written": ["Hero.g.cs"],
                 "removed": ["Old.g.cs"],
                 "up_to_date": false,
+                "deploy_time": generated.code.deploy_time,
+                "summary": gacha(),
+                "since_last_generation": null,
             })
         );
 
-        let (code, changes) = run_on(&server, &generate).await.unwrap();
-        assert_eq!(result(&generate, &code, &changes)["up_to_date"], true);
+        let generated = run_on(&server, &generate).await.unwrap();
+        assert_eq!(result(&generate, &generated)["up_to_date"], true);
+    }
+
+    #[tokio::test]
+    async fn the_code_says_what_it_holds_and_what_changed_since_the_last_generation() {
+        let old = json!({ "types": [
+            {"name": "Banner", "kind": "document", "ownable": false, "counters": ["Pity"]},
+            {"name": "Currency", "kind": "document", "ownable": true, "counters": []},
+            {"name": "Pulls", "kind": "singleton", "ownable": false, "counters": ["FreeToday"]},
+            {"name": "Drop", "kind": "component"},
+            {"name": "Progress", "kind": "player_singleton"},
+            {"name": "Rarity", "kind": "value_set"},
+            {"name": "Shard", "kind": "document", "ownable": true, "counters": []},
+        ]});
+        let content = headed(&gacha());
+        let server = serving(code(&[("GameData.g.cs", &content)])).await;
+        let dir = config::use_test_dir();
+        let out = dir.path().join("Generated");
+        let generate = args(&out, false);
+        let plain = |text: String| console::strip_ansi_codes(&text).into_owned();
+
+        let generated = run_on(&server, &generate).await.unwrap();
+        assert_eq!(
+            plain(summary(&generate, &generated.code, &generated.changes)),
+            format!(
+                "Generated the code of bookmark live (deployed 2 hours ago) in {}: wrote \
+                 GameData.g.cs",
+                out.display()
+            )
+        );
+        assert_eq!(holdings(&generated).lines().count(), 1);
+        assert_eq!(result(&generate, &generated)["summary"], gacha());
+        assert!(result(&generate, &generated)["deploy_time"].is_string());
+        assert_eq!(
+            result(&generate, &generated)["since_last_generation"],
+            Value::Null
+        );
+
+        let generated = run_on(&server, &generate).await.unwrap();
+        assert!(holdings(&generated).ends_with("\n  Nothing changed since the last generation\n"));
+        assert_eq!(
+            plain(summary(&generate, &generated.code, &generated.changes)),
+            format!(
+                "The code of bookmark live (deployed 2 hours ago) in {} is up to date",
+                out.display()
+            )
+        );
+
+        put(&out, &[("GameData.g.cs", &headed(&old))]);
+        let generated = run_on(&server, &generate).await.unwrap();
+        assert!(
+            holdings(&generated).ends_with(
+                "\n  Since the last generation: added Banner.PullsToday; removed Shard\n"
+            )
+        );
+        assert_eq!(
+            result(&generate, &generated)["since_last_generation"],
+            json!({ "added": ["Banner.PullsToday"], "removed": ["Shard"], "changed": [] })
+        );
+        assert_eq!(
+            fs::read_to_string(out.join("GameData.g.cs")).unwrap(),
+            content
+        );
     }
 }
