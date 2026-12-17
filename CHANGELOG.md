@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.7.1
 
 - `toaba functions` help and output speak of function invocations.
 
