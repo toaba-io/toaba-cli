@@ -13,9 +13,9 @@ use std::fmt;
 use std::time::Duration;
 
 use anyhow::Context as _;
-use backon::{ExponentialBuilder, Retryable as _};
+use backon::{ConstantBuilder, ExponentialBuilder, Retryable as _};
 use indicatif::HumanBytes;
-use reqwest::header::{ACCEPT, CONTENT_TYPE, HeaderValue, RETRY_AFTER};
+use reqwest::header::{ACCEPT, CONTENT_TYPE, RETRY_AFTER};
 use reqwest::{Method, RequestBuilder, Response, StatusCode};
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
@@ -31,9 +31,6 @@ pub const CLIENT_ID: &str = "toaba-cli";
 
 /// The Toaba API the CLI calls.
 pub const PRODUCTION_URL: &str = "https://manage.toaba.io";
-
-/// Where production serves the routes game clients call.
-const GAME_URL: &str = "https://api.toaba.io";
 
 /// How many times a call waits when the API asks it to slow down, and the longest wait it accepts.
 /// A longer one fails at once, so a command never sits for minutes without saying why.
@@ -68,7 +65,7 @@ pub fn http() -> anyhow::Result<reqwest::Client> {
         .build()?)
 }
 
-/// Calls the Toaba API with one token, or with an app's publishable key.
+/// Calls the Toaba API with one token.
 pub struct Client {
     http: reqwest::Client,
     api_url: String,
@@ -86,8 +83,6 @@ enum Credential {
         org_id: String,
         login: crate::config::Login,
     },
-    /// An app's publishable key, in `apikey`, as game clients send it.
-    PublishableKey(String),
 }
 
 impl Client {
@@ -114,20 +109,6 @@ impl Client {
             },
             refused: refused.into(),
         })
-    }
-
-    /// A client for the routes game clients call, with the app's publishable key.
-    pub fn with_publishable_key(&self, key: &str, refused: impl Into<String>) -> Self {
-        let api_url = match self.api_url.as_str() {
-            PRODUCTION_URL => GAME_URL,
-            other => other,
-        };
-        Self {
-            http: self.http.clone(),
-            api_url: api_url.to_string(),
-            credential: Credential::PublishableKey(key.to_string()),
-            refused: refused.into(),
-        }
     }
 
     pub async fn get<T: DeserializeOwned>(&self, path: &str) -> anyhow::Result<T> {
@@ -230,28 +211,7 @@ impl Client {
         idempotency_key: Option<&str>,
         timeout: Duration,
     ) -> anyhow::Result<Response> {
-        let mut waits = 0;
-        loop {
-            let sent = self
-                .send_once(method.clone(), path, query, body, idempotency_key, timeout)
-                .await;
-            // Rate limited: wait as long as the API says, a few times, rather than fail.
-            let wait = sent
-                .as_ref()
-                .err()
-                .and_then(|err| err.downcast_ref::<Error>())
-                .and_then(Error::wait);
-            match wait {
-                Some(seconds) if waits < RATE_LIMIT_WAITS => {
-                    waits += 1;
-                    crate::progress::note(&format!(
-                        "Toaba asked to slow down, continuing in {seconds} seconds…"
-                    ));
-                    tokio::time::sleep(Duration::from_secs(seconds)).await;
-                }
-                _ => return sent,
-            }
-        }
+        waited(|| self.send_once(method.clone(), path, query, body, idempotency_key, timeout)).await
     }
 
     async fn send_once(
@@ -293,12 +253,6 @@ impl Client {
             Credential::Login { org_id, login } => {
                 request.bearer_auth(crate::auth::login_token(org_id, login).await?)
             }
-            Credential::PublishableKey(key) => {
-                let mut value = HeaderValue::from_str(key)
-                    .context("the publishable key isn't a valid header value")?;
-                value.set_sensitive(true);
-                request.header("apikey", value)
-            }
         })
     }
 
@@ -337,6 +291,27 @@ impl Client {
             _ => Error::read(response).await.into(),
         }
     }
+}
+
+/// Sends a request again while the API asks to slow down, waiting as long as it says, a few times,
+/// rather than fail.
+async fn waited<T, Fut: Future<Output = anyhow::Result<T>>>(
+    send: impl FnMut() -> Fut,
+) -> anyhow::Result<T> {
+    send.retry(ConstantBuilder::default().with_max_times(RATE_LIMIT_WAITS as usize))
+        .when(|err| rate_limit_wait(err).is_some())
+        .adjust(|err, delay| delay.and(rate_limit_wait(err)).map(Duration::from_secs))
+        .notify(|_, delay| {
+            crate::progress::note(&format!(
+                "Toaba asked to slow down, continuing in {} seconds…",
+                delay.as_secs()
+            ));
+        })
+        .await
+}
+
+fn rate_limit_wait(err: &anyhow::Error) -> Option<u64> {
+    err.downcast_ref::<Error>().and_then(Error::wait)
 }
 
 /// Sends a request again, twice at most, while its failure is `retryable`.
@@ -624,20 +599,6 @@ mod tests {
 
     use super::testing::{client, message};
     use super::*;
-
-    #[test]
-    fn game_routes_go_to_the_game_host_in_production() {
-        let production = Client::new(PRODUCTION_URL, "token", "refused").unwrap();
-        assert_eq!(
-            production.with_publishable_key("key", "refused").api_url,
-            GAME_URL
-        );
-        let local = Client::new("http://localhost:9080", "token", "refused").unwrap();
-        assert_eq!(
-            local.with_publishable_key("key", "refused").api_url,
-            "http://localhost:9080"
-        );
-    }
 
     #[tokio::test]
     async fn a_call_sends_the_token_and_unwraps_the_data() {

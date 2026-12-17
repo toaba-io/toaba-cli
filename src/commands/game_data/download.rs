@@ -12,7 +12,7 @@ use serde::Deserialize;
 use serde_json::json;
 use sha2::{Digest, Sha256};
 
-use super::{Served, TEMP, create, delete, explain, game_client, temp, write};
+use super::{Served, TEMP, create, delete, explain, temp, write};
 use crate::api::{self, GameDataBookmark, GameDataFile, is_sha256};
 use crate::output::{Output, bold, count, done, print_json, row, short_hash};
 use crate::target::Target;
@@ -60,21 +60,15 @@ struct Synced {
 }
 
 pub async fn run(target: &Target, args: &Args, output: Output) -> anyhow::Result<()> {
-    let (client, deploy) = progress::during("Reading the game data…", async {
-        let (client, refused) = game_client(target).await?;
-        let deploy = args
-            .served
-            .deploy(&client, &target.app_id)
-            .await
-            .map_err(|err| explain(err, &args.served, &refused))?;
-        Ok((client, deploy))
-    })
-    .await?;
+    let client = &target.client;
+    let deploy = progress::during("Reading the game data…", args.served.deploy(target))
+        .await
+        .map_err(|err| explain(err, &args.served, target))?;
     eprintln!("{}", deploy_row(&deploy));
     let synced = progress::timed(
         "Downloading",
         &format!("into {}", args.out.display()),
-        sync(&client, &target.app_id, &deploy, &args.out),
+        sync(client, &target.app_id, &deploy, &args.out),
         downloaded,
     )
     .await?;
@@ -310,27 +304,40 @@ mod tests {
         }
     }
 
+    const CHANNELS: &str = "/v1/game_data/apps/app_a/channels";
+    const LIVE: &str = "/v1/game_data/apps/app_a/bookmarks/live";
+
+    fn pointing(bookmark: Option<&str>, effective: Option<&str>) -> ResponseTemplate {
+        ResponseTemplate::new(200).set_body_json(json!({ "data": {
+            "id": "beta", "bookmark": bookmark, "effective_bookmark": effective,
+            "update_time": "2026-12-01T10:00:00Z",
+        }}))
+    }
+
+    fn bookmark(manifest: Option<&str>) -> ResponseTemplate {
+        let manifest = manifest.map(|sha256| json!({ "sha256": sha256, "size_bytes": 120 }));
+        ResponseTemplate::new(200).set_body_json(json!({ "data": {
+            "id": "live", "change": null, "min_client_version": null, "manifest": manifest,
+        }}))
+    }
+
     async fn serving(deploy: &Deploy, channel: &str) -> MockServer {
         let server = MockServer::start().await;
         Mock::given(method("GET"))
-            .and(path("/v1/iam/apps/app_a/publishable_keys"))
-            .respond_with(ResponseTemplate::new(200).set_body_json(json!({ "data": [
-                { "id": "k2", "key": "pk_new", "create_time": "2026-12-01T10:00:00Z" },
-            ]})))
+            .and(path(format!("{CHANNELS}/{channel}")))
+            .and(header("authorization", testing::BEARER))
+            .respond_with(pointing(Some("live"), Some("live")))
             .mount(&server)
             .await;
         Mock::given(method("GET"))
-            .and(path(format!("/v1/game_data/apps/app_a/channels/{channel}")))
-            .and(header("apikey", "pk_new"))
-            .respond_with(ResponseTemplate::new(200).set_body_json(json!({ "data": {
-                "id": channel,
-                "bookmark": { "id": "live", "manifest": { "sha256": deploy.manifest } },
-            }})))
+            .and(path(LIVE))
+            .and(header("authorization", testing::BEARER))
+            .respond_with(bookmark(Some(&deploy.manifest)))
             .mount(&server)
             .await;
         Mock::given(method("GET"))
             .and(path_regex("^/v1/game_data/apps/app_a/files/[0-9a-f]{64}$"))
-            .and(header("apikey", "pk_new"))
+            .and(header("authorization", testing::BEARER))
             .respond_with(|request: &Request| {
                 let sha256 = request.url.path().rsplit('/').next().unwrap();
                 ResponseTemplate::new(302).insert_header("location", format!("/stored/{sha256}"))
@@ -353,9 +360,8 @@ mod tests {
             channel: channel.into(),
             bookmark: None,
         };
-        let (client, _) = game_client(&target).await?;
-        let deploy = served.deploy(&client, &target.app_id).await?;
-        sync(&client, &target.app_id, &deploy, out).await
+        let deploy = served.deploy(&target).await?;
+        sync(&target.client, &target.app_id, &deploy, out).await
     }
 
     fn names(dir: &Path) -> Vec<String> {
@@ -411,15 +417,19 @@ mod tests {
             index,
             json!({ "bookmark": "live", "manifest_sha256": deploy.manifest })
         );
-        for request in server.received_requests().await.unwrap() {
-            let route = request.url.path().starts_with("/v1/game_data/");
-            assert_eq!(
-                request.headers.contains_key("apikey"),
-                route,
-                "{}",
-                request.url
-            );
-        }
+        let requests = server.received_requests().await.unwrap();
+        let (stored, api): (Vec<&Request>, Vec<&Request>) = requests
+            .iter()
+            .partition(|request| request.url.path().starts_with("/stored/"));
+        assert!(
+            stored
+                .iter()
+                .all(|request| !request.headers.contains_key("authorization"))
+        );
+        assert!(
+            api.iter()
+                .all(|request| request.headers["authorization"] == testing::BEARER)
+        );
     }
 
     #[tokio::test]
@@ -518,6 +528,98 @@ mod tests {
         );
         assert_eq!(names(&out.join("files")).len(), 2);
         assert!(!out.join(INDEX).exists());
+    }
+
+    #[tokio::test]
+    async fn a_channel_serves_its_effective_bookmark_and_a_missing_one_is_an_error() {
+        let deploy = Deploy::of(&["part 0"]);
+        let server = serving(&deploy, "main").await;
+        Mock::given(method("GET"))
+            .and(path(format!("{CHANNELS}/beta")))
+            .respond_with(pointing(None, Some("live")))
+            .mount(&server)
+            .await;
+        Mock::given(method("GET"))
+            .and(path(format!("{CHANNELS}/delta")))
+            .respond_with(pointing(None, None))
+            .mount(&server)
+            .await;
+        Mock::given(method("GET"))
+            .and(path(format!("{CHANNELS}/gamma")))
+            .respond_with(ResponseTemplate::new(404).set_body_json(json!({ "error": "not_found" })))
+            .mount(&server)
+            .await;
+        let dir = config::use_test_dir();
+
+        let synced = sync_on(&server, "beta", dir.path()).await.unwrap();
+        assert_eq!(synced.downloaded, 3);
+
+        let err = sync_on(&server, "gamma", dir.path()).await.unwrap_err();
+        assert_eq!(err.to_string(), "Space Shooter has no channel gamma");
+
+        let err = sync_on(&server, "delta", dir.path()).await.unwrap_err();
+        assert!(
+            err.to_string()
+                .starts_with("channel delta serves no game data yet"),
+            "{err}"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_bookmark_that_serves_nothing_says_so() {
+        let deploy = Deploy::of(&[]);
+        let server = serving(&deploy, "main").await;
+        Mock::given(method("GET"))
+            .and(path(LIVE))
+            .respond_with(bookmark(None))
+            .with_priority(1)
+            .mount(&server)
+            .await;
+        let target = testing::target(&server).await;
+        let main = Served {
+            channel: "main".into(),
+            bookmark: None,
+        };
+        let live = Served {
+            channel: "main".into(),
+            bookmark: Some("live".into()),
+        };
+
+        let err = main.deploy(&target).await.unwrap_err();
+        assert!(
+            err.to_string()
+                .starts_with("channel main serves no game data yet")
+        );
+        let err = live.deploy(&target).await.unwrap_err();
+        assert!(
+            err.to_string()
+                .starts_with("bookmark live has no deploy yet")
+        );
+    }
+
+    #[tokio::test]
+    async fn a_rate_limited_file_waits_and_continues() {
+        let deploy = Deploy::of(&["part 0"]);
+        let server = serving(&deploy, "main").await;
+        Mock::given(method("GET"))
+            .and(path(format!(
+                "/v1/game_data/apps/app_a/files/{}",
+                deploy.manifest
+            )))
+            .respond_with(
+                ResponseTemplate::new(429)
+                    .insert_header("retry-after", "1")
+                    .set_body_json(json!({ "error": "rate_limited" })),
+            )
+            .up_to_n_times(1)
+            .with_priority(1)
+            .mount(&server)
+            .await;
+        let dir = config::use_test_dir();
+
+        let synced = sync_on(&server, "main", dir.path()).await.unwrap();
+
+        assert_eq!(synced.downloaded, 3);
     }
 
     #[tokio::test]

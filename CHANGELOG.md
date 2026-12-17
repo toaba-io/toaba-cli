@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- `toaba game-data generate` and `download` use your login instead of the app's publishable key.
+- Older CLI versions can no longer generate or download game data.
+
 ## 0.6.0
 
 - `toaba game-data generate` says what the generated code holds and what changed.

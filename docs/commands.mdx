@@ -293,7 +293,7 @@ toaba assets branch close [OPTIONS] <BRANCH>
 
 Write the code generated from a channel's game data into a folder.
 
-Rewrites the .g.cs files that changed and deletes the other .g.cs files in the folder itself. --check writes nothing and exits with code 1 when the files would change. Prints how many types of each kind the code holds and what changed since the code in the folder was generated.
+Rewrites the .g.cs files that changed and deletes the other .g.cs files in the folder itself. --check writes nothing and exits with code 1 when the files would change. Prints how many types of each kind the code holds and what changed since the code in the folder was generated. Reads the game data with your login.
 
 ```text
 toaba game-data generate [OPTIONS]
@@ -313,7 +313,7 @@ toaba game-data generate [OPTIONS]
 
 Download the game data a channel serves into a folder, for tests.
 
-Writes each file as `files/<sha256>` and names the deploy in `game-data.json`, which `TestGameData.LoadAsync` reads. Keeps the intact files already there and removes those of earlier deploys.
+Writes each file as `files/<sha256>` and names the deploy in `game-data.json`, which `TestGameData.LoadAsync` reads. Keeps the intact files already there and removes those of earlier deploys. Reads the game data with your login.
 
 ```text
 toaba game-data download [OPTIONS] --out <DIR>

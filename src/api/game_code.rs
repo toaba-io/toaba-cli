@@ -1,5 +1,4 @@
-//! An app's game data and the code generated from it, read with its publishable key as game
-//! clients read.
+//! An app's game data and the code generated from it, read with the developer's login.
 
 use anyhow::{Context as _, bail};
 use chrono::{DateTime, Utc};
@@ -11,38 +10,63 @@ use super::{Client, DOWNLOAD_TIMEOUT, Data, TIMEOUT};
 use crate::target::is_slug;
 
 impl Client {
-    /// The bookmark the channel serves.
-    pub async fn served_deploy(
+    /// The bookmark the channel serves, none while it serves nothing.
+    pub async fn channel_bookmark(
         &self,
         app_id: &str,
         channel: &str,
-    ) -> anyhow::Result<GameDataBookmark> {
+    ) -> anyhow::Result<Option<String>> {
         let path = format!("/v1/game_data/apps/{app_id}/channels/{channel}");
-        let channel: ServedBookmark = self.get(&path).await?;
-        checked(channel.bookmark, &path)
+        let found: GameDataChannel = self.get(&path).await?;
+        match found.effective_bookmark {
+            Some(bookmark) if !is_slug(&bookmark) => bail!(unexpected(&path)),
+            effective => Ok(effective),
+        }
     }
 
-    pub async fn bookmark(&self, app_id: &str, bookmark: &str) -> anyhow::Result<GameDataBookmark> {
+    /// The deploy the bookmark serves, none while it serves nothing.
+    pub async fn bookmark(
+        &self,
+        app_id: &str,
+        bookmark: &str,
+    ) -> anyhow::Result<Option<GameDataBookmark>> {
         let path = format!("/v1/game_data/apps/{app_id}/bookmarks/{bookmark}");
-        checked(self.get(&path).await?, &path)
+        let found: BookmarkResource = self.get(&path).await?;
+        found
+            .manifest
+            .map(|manifest| {
+                checked(
+                    GameDataBookmark {
+                        id: found.id,
+                        manifest,
+                    },
+                    &path,
+                )
+            })
+            .transpose()
     }
 
     /// The answer holding a game data file's bytes. Its route redirects to the stored file, which
-    /// is asked for without the key: object storage may refuse a signed URL that comes with
+    /// is asked for without the token: object storage may refuse a signed URL that comes with
     /// another credential.
     pub async fn game_data_file(&self, app_id: &str, sha256: &str) -> anyhow::Result<Response> {
         let path = format!("/v1/game_data/apps/{app_id}/files/{sha256}");
-        let request = self.request(Method::GET, &path, &[], "*/*").await?;
-        let answer = self.reach(request, TIMEOUT).await?;
-        if !answer.status().is_redirection() {
-            return Err(self.refusal(answer).await);
-        }
+        let answer = super::waited(|| async {
+            let request = self.request(Method::GET, &path, &[], "*/*").await?;
+            let answer = self.reach(request, TIMEOUT).await?;
+            if answer.status().is_redirection() {
+                Ok(answer)
+            } else {
+                Err(self.refusal(answer).await)
+            }
+        })
+        .await?;
         let location = answer
             .headers()
             .get(LOCATION)
             .and_then(|location| location.to_str().ok())
             .and_then(|location| answer.url().join(location).ok())
-            .with_context(|| format!("the API's answer to {path} wasn't what the CLI expects"))?;
+            .with_context(|| unexpected(&path))?;
         let stored = self
             .http
             .get(location)
@@ -80,8 +104,18 @@ impl Client {
 }
 
 #[derive(Deserialize)]
-struct ServedBookmark {
-    bookmark: GameDataBookmark,
+struct GameDataChannel {
+    effective_bookmark: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct BookmarkResource {
+    id: String,
+    manifest: Option<GameDataFile>,
+}
+
+fn unexpected(path: &str) -> String {
+    format!("the API's answer to {path} wasn't what the CLI expects")
 }
 
 /// What a bookmark serves: a deploy, named by its manifest.
@@ -98,7 +132,7 @@ pub struct GameDataFile {
 
 fn checked(bookmark: GameDataBookmark, path: &str) -> anyhow::Result<GameDataBookmark> {
     if !is_slug(&bookmark.id) || !is_sha256(&bookmark.manifest.sha256) {
-        bail!("the API's answer to {path} wasn't what the CLI expects");
+        bail!(unexpected(path));
     }
     Ok(bookmark)
 }

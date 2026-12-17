@@ -7,6 +7,8 @@ use wiremock::MockServer;
 use crate::api;
 use crate::target::Target;
 
+pub const BEARER: &str = "Bearer toaba_pat_test";
+
 pub async fn target(server: &MockServer) -> Target {
     Target {
         client: api::testing::client(server).await,
