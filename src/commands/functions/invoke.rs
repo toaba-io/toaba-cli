@@ -1,4 +1,5 @@
-//! `toaba functions invoke`: one call to a function as a player, with its answer and log lines.
+//! `toaba functions invoke`: one invocation of a function as a player, with its answer and log
+//! lines.
 
 use std::io::{Read, Write};
 
@@ -78,20 +79,23 @@ pub async fn run(
     out: impl Write,
     terminal: bool,
 ) -> anyhow::Result<()> {
-    let call = progress::during(
-        "Calling the function…",
+    let invocation = progress::during(
+        "Invoking the function…",
         target
             .client
             .invoke_function(&target.app_id, channel, request),
     );
-    let Some(answer) = output::until_ctrl_c(call).await else {
+    let Some(answer) = output::until_ctrl_c(invocation).await else {
         progress::clear();
-        output::fail(&unsettled("the call may have run", request).into(), output);
+        output::fail(
+            &unsettled("the invocation may have run", request).into(),
+            output,
+        );
         output::exit_interrupted();
     };
     let answer = answer.map_err(|err| explain(err, channel, request))?;
     if answer.still_running() {
-        return Err(unsettled("the call is still running", request).into());
+        return Err(unsettled("the invocation is still running", request).into());
     }
     let shown = match output {
         Output::Json => json(
@@ -129,7 +133,7 @@ fn unsettled(state: &str, request: &api::InvokeFunction) -> Unsettled {
 
 fn explain(err: anyhow::Error, channel: &str, request: &api::InvokeFunction) -> anyhow::Error {
     if api::may_have_run(&err) {
-        return err.context(unsettled("the call may have run", request));
+        return err.context(unsettled("the invocation may have run", request));
     }
     let Some(answer) = err.downcast_ref::<api::Error>() else {
         return err;
@@ -164,7 +168,7 @@ fn explain(err: anyhow::Error, channel: &str, request: &api::InvokeFunction) -> 
 
 fn text(answer: &api::FunctionInvocation, function: &str, now: &DateTime<Utc>) -> Text {
     let function = plain(function);
-    let call = Event::Call(Call {
+    let invocation = Event::Call(Call {
         time: *now,
         request_id: answer.request_id.clone(),
         function: Some(function.clone()),
@@ -189,12 +193,12 @@ fn text(answer: &api::FunctionInvocation, function: &str, now: &DateTime<Utc>) -
             .collect(),
         None => vec![note(
             now,
-            "the call's log lines could not be collected",
+            "the invocation's log lines could not be collected",
             Stdio::Stderr,
         )],
     };
     Text {
-        lines: [vec![line(&call, Stdio::Stderr, clock)], logs].concat(),
+        lines: [vec![line(&invocation, Stdio::Stderr, clock)], logs].concat(),
         changed: answer.state_changed.as_ref().map(|lists| {
             let changed = format!("changed: {}", plain(&lists.join(", ")));
             note(now, &changed, Stdio::Stderr)
@@ -394,7 +398,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_call_sends_the_player_the_function_its_data_and_its_key() {
+    async fn an_invocation_sends_the_player_the_function_its_data_and_its_key() {
         let server = MockServer::start().await;
         answers(&server, "dev", vec![answer(invocation())]).await;
         let target = target(&server).await;
@@ -438,7 +442,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn gateway_errors_and_a_running_first_call_are_sent_again_with_the_same_key() {
+    async fn gateway_errors_and_a_running_first_invocation_are_sent_again_with_the_same_key() {
         let server = MockServer::start().await;
         let mut running = invocation();
         running["status"] = json!(409);
@@ -469,7 +473,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_call_left_unsettled_says_how_to_get_its_answer() {
+    async fn an_invocation_left_unsettled_says_how_to_get_its_answer() {
         let server = MockServer::start().await;
         let mut running = invocation();
         running["error"] = json!("idempotency_key_in_use");
@@ -511,24 +515,24 @@ mod tests {
         assert_eq!(
             unsettled("qa").await,
             format!(
-                "the call may have run: {rerun}: the API answered 503 Service Unavailable: \
+                "the invocation may have run: {rerun}: the API answered 503 Service Unavailable: \
                  service_unavailable"
             )
         );
         assert!(unsettled("beta").await.starts_with(&format!(
-            "the call may have run: {rerun}: the API answered 500"
+            "the invocation may have run: {rerun}: the API answered 500"
         )));
         assert!(unsettled("dev").await.starts_with(&format!(
-            "the call may have run: {rerun}: the Toaba API at "
+            "the invocation may have run: {rerun}: the Toaba API at "
         )));
         assert_eq!(
             unsettled("main").await,
-            format!("the call is still running: {rerun}")
+            format!("the invocation is still running: {rerun}")
         );
     }
 
     #[tokio::test]
-    async fn a_call_that_never_left_is_an_ordinary_error() {
+    async fn an_invocation_that_never_left_is_an_ordinary_error() {
         let url = "http://toaba.invalid";
         let target = Target {
             client: api::Client::new(url, "toaba_pat_test", "refused").unwrap(),
@@ -546,7 +550,7 @@ mod tests {
     }
 
     #[test]
-    fn text_shows_the_call_its_lines_and_what_changed() {
+    fn text_shows_the_invocation_its_lines_and_what_changed() {
         let now: DateTime<Utc> = "2026-12-14T12:04:52.140Z".parse().unwrap();
         let at = clock(&now);
         let shown = |invocation: Value| {
@@ -576,7 +580,7 @@ mod tests {
             (
                 vec![
                     format!("{at}  level_up           409   38 ms   not_enough_gold"),
-                    format!("{at}  the call's log lines could not be collected"),
+                    format!("{at}  the invocation's log lines could not be collected"),
                 ],
                 None,
             )

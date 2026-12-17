@@ -42,29 +42,30 @@ pub enum Command {
     /// Waits until the functions are live. If they fail, the channel keeps running what it ran
     /// before.
     Deploy(DeployArgs),
-    /// Deploy a functions project on every save, with the channel's calls and logs
+    /// Deploy a functions project on every save, with the channel's invocations and logs
     ///
     /// Runs until Ctrl+C. A failed build leaves the channel running what it ran before.
     Dev(DevArgs),
     /// Show the functions serving each channel, or one channel's in detail
     Status(StatusArgs),
-    /// Stream a channel's calls and logs as they happen, or show past ones
+    /// Stream a channel's invocations and logs as they happen, or show past ones
     ///
-    /// Runs until Ctrl+C. With --since it shows the stored calls from then on, up to the newest 500
-    /// of the last 30 days, and exits. A channel without functions of its own shows main's.
+    /// Runs until Ctrl+C. With --since it shows the stored invocations from then on, up to the
+    /// newest 500 of the last 30 days, and exits. A channel without functions of its own shows
+    /// main's.
     Logs(LogsArgs),
     /// Run a function as one of your players and print its answer and log lines
     ///
-    /// The call runs as the game makes it: what it changes in the player's state stays changed,
-    /// and it shows in `toaba functions logs`. The answer's body goes to stdout, the call and its
-    /// log lines to stderr. Exits with code 1 when the function answers with a status outside
-    /// 2xx.
+    /// The invocation runs as the game makes it: what it changes in the player's state stays
+    /// changed, and it shows in `toaba functions logs`. The answer's body goes to stdout, the
+    /// invocation and its log lines to stderr. Exits with code 1 when the function answers with a
+    /// status outside 2xx.
     ///
     /// With -o json it prints one object: channel, function, player_id, request_id, status, error
-    /// (the call's error code), duration_ms, content_type, body (the answer as text),
+    /// (the invocation's error code), duration_ms, content_type, body (the answer as text),
     /// state_changed, idempotency_key, and logs (null when the log lines could not be collected).
-    /// When the call can't be made it exits with code 1 and prints an object with error, and with
-    /// idempotency_key when the call may have run.
+    /// When the invocation can't be made it exits with code 1 and prints an object with error, and
+    /// with idempotency_key when the invocation may have run.
     ///
     /// `toaba functions status --channel <CHANNEL>` lists the paths a channel serves.
     ///
@@ -75,7 +76,7 @@ pub enum Command {
     Rollback(ChangeArgs),
     /// Deploy the functions serving one channel to another, main by default
     Promote(PromoteArgs),
-    /// Delete a channel's functions; its calls then run main's
+    /// Delete a channel's functions; its invocations then run main's
     Delete(ChangeArgs),
 }
 
@@ -112,11 +113,11 @@ pub struct LogsArgs {
     /// The channel
     #[arg(long, value_parser = target::slug("channel"))]
     channel: String,
-    /// Show the stored calls since this long ago, such as 2h, or a time such as
+    /// Show the stored invocations since this long ago, such as 2h, or a time such as
     /// 2026-12-15T16:43:41Z, then exit
     #[arg(long, value_name = "TIME", value_parser = logs::when)]
     since: Option<chrono::DateTime<chrono::Utc>>,
-    /// With --since, show only the calls before this long ago, such as 2h, or a time such as
+    /// With --since, show only the invocations before this long ago, such as 2h, or a time such as
     /// 2026-12-15T16:43:41Z
     #[arg(long, value_name = "TIME", requires = "since", value_parser = logs::when)]
     until: Option<chrono::DateTime<chrono::Utc>>,
@@ -126,7 +127,7 @@ pub struct LogsArgs {
 
 #[derive(clap::Args)]
 pub struct InvokeArgs {
-    /// The function's path as the game calls it, such as level_up or shop/42; a leading / is
+    /// The function's path as the game invokes it, such as level_up or shop/42; a leading / is
     /// optional, route values may use %XX escapes, and ?, # and \ are refused, so values outside
     /// the route go in --data
     function: String,
@@ -137,14 +138,15 @@ pub struct InvokeArgs {
     /// The player's channel; the dashboard's Players page moves a player to another channel
     #[arg(long, value_parser = target::slug("channel"))]
     channel: String,
-    /// The call's JSON body: the JSON itself, @ followed by a file's path, or - for stdin
+    /// The invocation's JSON body: the JSON itself, @ followed by a file's path, or - for stdin
     /// [default: no body]
     #[arg(long, value_name = "JSON")]
     data: Option<String>,
-    /// The call's idempotency key, 1 to 255 visible ASCII characters; pass your own to run a call
-    /// again safely. Running again within 24 hours with the same key, player, function and data
-    /// answers the first run's saved answer, with error replayed, and runs nothing; the same key
-    /// with other data answers 422 idempotency_key_reused [default: a new key]
+    /// The invocation's idempotency key, 1 to 255 visible ASCII characters; pass your own to run
+    /// an invocation again safely. Running again within 24 hours with the same key, player,
+    /// function and data answers the first run's saved answer, with error replayed, and runs
+    /// nothing; the same key with other data answers 422 idempotency_key_reused [default: a new
+    /// key]
     #[arg(long, value_name = "KEY")]
     idempotency_key: Option<String>,
     #[command(flatten)]
@@ -798,10 +800,12 @@ async fn delete(
             );
             let then = if channel == "main" {
                 theme::warning()
-                    .apply_to("calls to main, and to channels without functions of their own, fail")
+                    .apply_to(
+                        "invocations on main, and on channels without functions of their own, fail",
+                    )
                     .to_string()
             } else {
-                "its calls run main's".to_string()
+                "its invocations run main's".to_string()
             };
             eprintln!(
                 "{}",
@@ -978,7 +982,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_channel_s_calls_come_from_main_until_it_serves_functions_of_its_own() {
+    async fn a_channel_s_invocations_come_from_main_until_it_serves_functions_of_its_own() {
         let server = MockServer::start().await;
         reads(&server, "beta", vec![serving(SERVING)]).await;
         let failed = deploy_of(NEW, "failed", Some("Missing ScoreTable"));

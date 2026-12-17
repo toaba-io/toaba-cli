@@ -57,8 +57,8 @@ enum Command {
         #[command(subcommand)]
         command: commands::game_data::Command,
     },
-    /// Your app's functions: deploy them to a channel, invoke them, stream their calls and logs,
-    /// roll back, promote
+    /// Your app's functions: deploy them to a channel, invoke them, stream their invocations and
+    /// logs, roll back, promote
     Functions {
         #[command(subcommand)]
         command: commands::functions::Command,

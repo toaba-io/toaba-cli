@@ -1,5 +1,5 @@
 //! `toaba functions dev`: a functions project deployed to a channel on every save, with the
-//! channel's calls and logs alongside.
+//! channel's invocations and logs alongside.
 
 use std::collections::BTreeSet;
 use std::future::{Future, ready};

@@ -1,5 +1,5 @@
-//! `toaba functions logs`: a channel's calls, and the lines its functions log, as they happen or
-//! from its stored history.
+//! `toaba functions logs`: a channel's invocations, and the lines its functions log, as they
+//! happen or from its stored history.
 
 use std::future::{Future, ready};
 use std::io::{ErrorKind, Write as _};
@@ -102,7 +102,7 @@ pub async fn history(
     let streamed = super::serving_channel(target, channel).await?;
     if streamed != channel {
         progress::note(&format!(
-            "channel {channel} runs main's functions: showing channel main's calls"
+            "channel {channel} runs main's functions: showing channel main's invocations"
         ));
     }
     let shown = stored(
@@ -113,14 +113,16 @@ pub async fn history(
         until.as_ref(),
     )
     .await?
-    .try_fold((0, None), |(calls, cut), stored| {
-        let calls = calls + usize::from(matches!(stored, Stored::Event(_)));
-        ready(keep(stored, output).map(|held| (calls, held.or(cut))))
+    .try_fold((0, None), |(invocations, cut), stored| {
+        let invocations = invocations + usize::from(matches!(stored, Stored::Event(_)));
+        ready(keep(stored, output).map(|held| (invocations, held.or(cut))))
     })
     .await
-    .map(|(calls, cut)| {
-        if calls == 0 {
-            progress::note(&format!("no calls on channel {streamed} in that time"));
+    .map(|(invocations, cut)| {
+        if invocations == 0 {
+            progress::note(&format!(
+                "no invocations on channel {streamed} in that time"
+            ));
         }
         if let Some(cut) = cut {
             progress::note(&truncation(&cut, &since));
@@ -156,7 +158,7 @@ async fn stored(
     .await
     .unwrap_or_else(|_| {
         Err(anyhow!(
-            "the channel's stored calls didn't arrive within {} seconds",
+            "the channel's stored invocations didn't arrive within {} seconds",
             HISTORY.as_secs()
         ))
     })
@@ -164,7 +166,9 @@ async fn stored(
     Ok(response
         .bytes_stream()
         .eventsource()
-        .map_err(|err| anyhow::Error::new(err).context("the channel's calls stopped arriving"))
+        .map_err(|err| {
+            anyhow::Error::new(err).context("the channel's invocations stopped arriving")
+        })
         .try_filter_map(|message| {
             ready(Ok(match message.event.as_str() {
                 "truncated" => serde_json::from_str(&message.data)
@@ -185,8 +189,8 @@ fn keep(stored: Stored, output: Output) -> anyhow::Result<Option<Truncated>> {
 
 fn truncation(cut: &Truncated, since: &DateTime<Utc>) -> String {
     format!(
-        "only the newest {} calls are shown: run again with --since {} --until {} to see the ones \
-         before",
+        "only the newest {} invocations are shown: run again with --since {} --until {} to see the \
+         ones before",
         cut.limit,
         since.to_rfc3339_opts(SecondsFormat::AutoSi, true),
         cut.until.to_rfc3339_opts(SecondsFormat::AutoSi, true)
@@ -195,7 +199,7 @@ fn truncation(cut: &Truncated, since: &DateTime<Utc>) -> String {
 
 fn unread(err: anyhow::Error, channel: &str) -> anyhow::Error {
     if api::answered(&err, "service_unavailable") {
-        anyhow!("Toaba can't read the channel's stored calls right now, try again shortly")
+        anyhow!("Toaba can't read the channel's stored invocations right now, try again shortly")
     } else {
         explain(err, channel)
     }
@@ -222,8 +226,8 @@ pub fn idle(channel: &str, streamed: &str) -> String {
         format!("{channel} or {streamed}")
     };
     format!(
-        "no calls yet · calls show here when a player on channel {channels} calls a function; set \
-         a player's channel in the dashboard"
+        "no invocations yet · invocations show here when a player on channel {channels} invokes a \
+         function; set a player's channel in the dashboard"
     )
 }
 
@@ -280,9 +284,9 @@ pub fn hinted<'a>(
 ) -> impl Stream<Item = anyhow::Result<Feed>> + 'a {
     let idle = stream::once(tokio::time::sleep(IDLE)).map(|()| Ok(Feed::Idle));
     stream::select(feed, idle)
-        .scan(false, |called, feed| {
-            *called |= matches!(feed, Ok(Feed::Event(Event::Call(_))));
-            let late = *called && matches!(feed, Ok(Feed::Idle));
+        .scan(false, |invoked, feed| {
+            *invoked |= matches!(feed, Ok(Feed::Event(Event::Call(_))));
+            let late = *invoked && matches!(feed, Ok(Feed::Idle));
             ready(Some((!late).then_some(feed)))
         })
         .filter_map(ready)
@@ -527,7 +531,7 @@ mod tests {
     }
 
     #[test]
-    fn calls_show_their_status_duration_and_error() {
+    fn invocations_show_their_status_duration_and_error() {
         let at = clock(&time("2026-12-14T12:05:10Z"));
         let line = |event: &Event| unstyled(&line(event, Stdio::Stdout, clock));
         assert_eq!(
@@ -642,7 +646,7 @@ mod tests {
     }
 
     #[tokio::test(start_paused = true)]
-    async fn a_stream_without_calls_gives_one_hint_after_a_minute() {
+    async fn a_stream_without_invocations_gives_one_hint_after_a_minute() {
         let logged = || Feed::Event(log("information", "ready"));
         let fed = || vec![Feed::Listening, logged()];
         let early = IDLE - Duration::from_secs(1);
@@ -653,22 +657,22 @@ mod tests {
         );
         assert_eq!(
             idle("dev", "dev"),
-            "no calls yet · calls show here when a player on channel dev calls a function; set a \
-             player's channel in the dashboard"
+            "no invocations yet · invocations show here when a player on channel dev invokes a \
+             function; set a player's channel in the dashboard"
         );
         assert_eq!(
             idle("qa", "main"),
-            "no calls yet · calls show here when a player on channel qa or main calls a function; \
-             set a player's channel in the dashboard"
+            "no invocations yet · invocations show here when a player on channel qa or main \
+             invokes a function; set a player's channel in the dashboard"
         );
     }
 
     #[tokio::test(start_paused = true)]
-    async fn a_stream_with_a_call_gives_no_hint() {
-        let called = || Feed::Event(call(Some("summon"), 200, None));
+    async fn a_stream_with_an_invocation_gives_no_hint() {
+        let invoked = || Feed::Event(call(Some("summon"), 200, None));
         assert_eq!(
-            hints(vec![Feed::Listening, called()], IDLE * 10).await,
-            [Feed::Listening, called()]
+            hints(vec![Feed::Listening, invoked()], IDLE * 10).await,
+            [Feed::Listening, invoked()]
         );
     }
 
@@ -881,8 +885,8 @@ mod tests {
         assert_eq!(
             truncation(&cut, &time(SINCE)),
             format!(
-                "only the newest 500 calls are shown: run again with --since {SINCE} --until \
-                 {UNTIL} to see the ones before"
+                "only the newest 500 invocations are shown: run again with --since {SINCE} \
+                 --until {UNTIL} to see the ones before"
             )
         );
         assert_eq!(
@@ -945,7 +949,7 @@ mod tests {
         let err = stored_in(&server, None).await.unwrap_err();
         assert_eq!(
             format!("{err:#}"),
-            "Toaba can't read the channel's stored calls right now, try again shortly"
+            "Toaba can't read the channel's stored invocations right now, try again shortly"
         );
         assert_eq!(server.received_requests().await.unwrap().len(), 1);
     }

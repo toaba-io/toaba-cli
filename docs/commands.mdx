@@ -348,7 +348,7 @@ toaba functions deploy [OPTIONS] --channel <CHANNEL> [PATH]
 
 ## toaba functions dev
 
-Deploy a functions project on every save, with the channel's calls and logs.
+Deploy a functions project on every save, with the channel's invocations and logs.
 
 Runs until Ctrl+C. A failed build leaves the channel running what it ran before.
 
@@ -381,9 +381,9 @@ toaba functions status [OPTIONS]
 
 ## toaba functions logs
 
-Stream a channel's calls and logs as they happen, or show past ones.
+Stream a channel's invocations and logs as they happen, or show past ones.
 
-Runs until Ctrl+C. With --since it shows the stored calls from then on, up to the newest 500 of the last 30 days, and exits. A channel without functions of its own shows main's.
+Runs until Ctrl+C. With --since it shows the stored invocations from then on, up to the newest 500 of the last 30 days, and exits. A channel without functions of its own shows main's.
 
 ```text
 toaba functions logs [OPTIONS] --channel <CHANNEL>
@@ -392,17 +392,17 @@ toaba functions logs [OPTIONS] --channel <CHANNEL>
 | Option | Description |
 | --- | --- |
 | `--channel <CHANNEL>` | The channel. |
-| `--since <TIME>` | Show the stored calls since this long ago, such as 2h, or a time such as 2026-12-15T16:43:41Z, then exit. |
-| `--until <TIME>` | With --since, show only the calls before this long ago, such as 2h, or a time such as 2026-12-15T16:43:41Z. |
+| `--since <TIME>` | Show the stored invocations since this long ago, such as 2h, or a time such as 2026-12-15T16:43:41Z, then exit. |
+| `--until <TIME>` | With --since, show only the invocations before this long ago, such as 2h, or a time such as 2026-12-15T16:43:41Z. |
 | `--app <APP>` | The app, by name or id [default: TOABA_APP, then the app in use]. Environment: `TOABA_APP`. |
 
 ## toaba functions invoke
 
 Run a function as one of your players and print its answer and log lines.
 
-The call runs as the game makes it: what it changes in the player's state stays changed, and it shows in `toaba functions logs`. The answer's body goes to stdout, the call and its log lines to stderr. Exits with code 1 when the function answers with a status outside 2xx.
+The invocation runs as the game makes it: what it changes in the player's state stays changed, and it shows in `toaba functions logs`. The answer's body goes to stdout, the invocation and its log lines to stderr. Exits with code 1 when the function answers with a status outside 2xx.
 
-With -o json it prints one object: channel, function, player_id, request_id, status, error (the call's error code), duration_ms, content_type, body (the answer as text), state_changed, idempotency_key, and logs (null when the log lines could not be collected). When the call can't be made it exits with code 1 and prints an object with error, and with idempotency_key when the call may have run.
+With -o json it prints one object: channel, function, player_id, request_id, status, error (the invocation's error code), duration_ms, content_type, body (the answer as text), state_changed, idempotency_key, and logs (null when the log lines could not be collected). When the invocation can't be made it exits with code 1 and prints an object with error, and with idempotency_key when the invocation may have run.
 
 `toaba functions status --channel <CHANNEL>` lists the paths a channel serves.
 
@@ -414,14 +414,14 @@ toaba functions invoke [OPTIONS] --player <PLAYER_ID> --channel <CHANNEL> <FUNCT
 
 | Argument | Description |
 | --- | --- |
-| `<FUNCTION>` | The function's path as the game calls it, such as level_up or shop/42; a leading / is optional, route values may use %XX escapes, and ?, # and \\ are refused, so values outside the route go in --data. |
+| `<FUNCTION>` | The function's path as the game invokes it, such as level_up or shop/42; a leading / is optional, route values may use %XX escapes, and ?, # and \\ are refused, so values outside the route go in --data. |
 
 | Option | Description |
 | --- | --- |
 | `--player <PLAYER_ID>` | The id of the player the function runs as; the dashboard's Players page lists your players and their ids. |
 | `--channel <CHANNEL>` | The player's channel; the dashboard's Players page moves a player to another channel. |
-| `--data <JSON>` | The call's JSON body: the JSON itself, @ followed by a file's path, or - for stdin [default: no body]. |
-| `--idempotency-key <KEY>` | The call's idempotency key, 1 to 255 visible ASCII characters; pass your own to run a call again safely. Running again within 24 hours with the same key, player, function and data answers the first run's saved answer, with error replayed, and runs nothing; the same key with other data answers 422 idempotency_key_reused [default: a new key]. |
+| `--data <JSON>` | The invocation's JSON body: the JSON itself, @ followed by a file's path, or - for stdin [default: no body]. |
+| `--idempotency-key <KEY>` | The invocation's idempotency key, 1 to 255 visible ASCII characters; pass your own to run an invocation again safely. Running again within 24 hours with the same key, player, function and data answers the first run's saved answer, with error replayed, and runs nothing; the same key with other data answers 422 idempotency_key_reused [default: a new key]. |
 | `--app <APP>` | The app, by name or id [default: TOABA_APP, then the app in use]. Environment: `TOABA_APP`. |
 
 ## toaba functions rollback
@@ -458,7 +458,7 @@ toaba functions promote [OPTIONS] <FROM>
 
 ## toaba functions delete
 
-Delete a channel's functions; its calls then run main's.
+Delete a channel's functions; its invocations then run main's.
 
 ```text
 toaba functions delete [OPTIONS] --channel <CHANNEL>
