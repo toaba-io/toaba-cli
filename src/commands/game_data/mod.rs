@@ -554,7 +554,7 @@ mod tests {
         json!({ "types": [
             {"name": "Banner", "kind": "document", "ownable": false, "counters": ["Pity", "PullsToday"]},
             {"name": "Currency", "kind": "document", "ownable": true, "counters": []},
-            {"name": "Pulls", "kind": "singleton", "ownable": false, "counters": ["FreeToday"]},
+            {"name": "Pulls", "kind": "player_singleton", "counters": ["FreeToday"]},
             {"name": "Drop", "kind": "component"},
             {"name": "Progress", "kind": "player_singleton"},
             {"name": "Rarity", "kind": "value_set"},
@@ -974,7 +974,7 @@ mod tests {
         let old = json!({ "types": [
             {"name": "Banner", "kind": "document", "ownable": false, "counters": ["Pity"]},
             {"name": "Currency", "kind": "document", "ownable": true, "counters": []},
-            {"name": "Pulls", "kind": "singleton", "ownable": false, "counters": ["FreeToday"]},
+            {"name": "Pulls", "kind": "player_singleton", "counters": ["FreeToday"]},
             {"name": "Drop", "kind": "component"},
             {"name": "Progress", "kind": "player_singleton"},
             {"name": "Rarity", "kind": "value_set"},

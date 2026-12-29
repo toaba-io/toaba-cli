@@ -205,7 +205,8 @@ mod tests {
         summary(json!([
             {"name": "Banner", "kind": "document", "ownable": false, "counters": ["Pity", "PullsToday"]},
             {"name": "Currency", "kind": "document", "ownable": true, "counters": []},
-            {"name": "Pulls", "kind": "singleton", "ownable": false, "counters": ["FreeToday"]},
+            {"name": "Settings", "kind": "singleton", "ownable": false},
+            {"name": "Pulls", "kind": "player_singleton", "counters": ["FreeToday"]},
             {"name": "Drop", "kind": "component"},
             {"name": "Progress", "kind": "player_singleton"},
             {"name": "Rarity", "kind": "value_set"},
@@ -230,7 +231,7 @@ mod tests {
     fn counts_name_only_the_kinds_present_each_singular_or_plural() {
         assert_eq!(
             counts(&gacha()),
-            "2 documents, 1 singleton, 1 component, 1 player data type, 1 value set, 3 counters"
+            "2 documents, 1 singleton, 1 component, 2 player data types, 1 value set, 3 counters"
         );
         let few = summary(json!([
             {"name": "A", "kind": "player_record"},
@@ -256,7 +257,8 @@ mod tests {
         let old = summary(json!([
             {"name": "Banner", "kind": "document", "ownable": false, "counters": ["Pity", "Old"]},
             {"name": "Currency", "kind": "document", "ownable": false, "counters": []},
-            {"name": "Pulls", "kind": "singleton", "ownable": true, "counters": ["FreeToday"]},
+            {"name": "Settings", "kind": "singleton", "ownable": true},
+            {"name": "Pulls", "kind": "player_singleton", "counters": ["FreeToday"]},
             {"name": "Drop", "kind": "document", "ownable": true, "counters": []},
             {"name": "Shard", "kind": "document", "ownable": true, "counters": ["Count"]},
         ]));
@@ -269,14 +271,14 @@ mod tests {
                 "changed": [
                     "Currency is now ownable",
                     "Drop is now a component",
-                    "Pulls is no longer ownable",
+                    "Settings is no longer ownable",
                 ],
             })
         );
         assert_eq!(
             since(&differences),
             "Since the last generation: added Banner.PullsToday, Progress, Rarity; removed \
-             Banner.Old, Shard; Currency is now ownable, Drop is now a component, Pulls is no \
+             Banner.Old, Shard; Currency is now ownable, Drop is now a component, Settings is no \
              longer ownable"
         );
     }
