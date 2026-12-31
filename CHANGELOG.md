@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.8.0
 
 - `toaba game-data generate` counts collectibles and offers, and says when a type becomes one.
 
