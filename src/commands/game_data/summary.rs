@@ -15,6 +15,8 @@ const NAMED: usize = 10;
 
 const KINDS: &[(&str, &[&str])] = &[
     ("document", &["document"]),
+    ("collectible", &["collectible"]),
+    ("offer", &["offer"]),
     ("singleton", &["singleton"]),
     ("component", &["component"]),
     ("player data type", &["player_singleton", "player_record"]),
@@ -102,17 +104,10 @@ fn counters_only_in(name: &str, these: &CodeType, those: &CodeType) -> Vec<Strin
         .collect()
 }
 
-/// A change of kind, or else of being ownable.
+/// A change of kind.
 fn change(name: &str, old: &CodeType, new: &CodeType) -> Option<String> {
-    let ownable = |kind: &CodeType| kind.ownable.unwrap_or(false);
-    if old.kind != new.kind {
-        Some(format!("{name} is now a {}", kind_label(&new.kind)))
-    } else if ownable(old) != ownable(new) {
-        let now = if ownable(new) { "now" } else { "no longer" };
-        Some(format!("{name} is {now} ownable"))
-    } else {
-        None
-    }
+    let article = if new.kind == "offer" { "an" } else { "a" };
+    (old.kind != new.kind).then(|| format!("{name} is now {article} {}", kind_label(&new.kind)))
 }
 
 fn by_name(summary: &CodeSummary) -> BTreeMap<&str, &CodeType> {
@@ -203,9 +198,10 @@ mod tests {
 
     fn gacha() -> CodeSummary {
         summary(json!([
-            {"name": "Banner", "kind": "document", "ownable": false, "counters": ["Pity", "PullsToday"]},
-            {"name": "Currency", "kind": "document", "ownable": true, "counters": []},
-            {"name": "Settings", "kind": "singleton", "ownable": false},
+            {"name": "Banner", "kind": "document", "counters": ["Pity", "PullsToday"]},
+            {"name": "Currency", "kind": "collectible", "counters": []},
+            {"name": "GemPack", "kind": "offer"},
+            {"name": "Settings", "kind": "singleton"},
             {"name": "Pulls", "kind": "player_singleton", "counters": ["FreeToday"]},
             {"name": "Drop", "kind": "component"},
             {"name": "Progress", "kind": "player_singleton"},
@@ -231,12 +227,12 @@ mod tests {
     fn counts_name_only_the_kinds_present_each_singular_or_plural() {
         assert_eq!(
             counts(&gacha()),
-            "2 documents, 1 singleton, 1 component, 2 player data types, 1 value set, 3 counters"
+            "1 document, 1 collectible, 1 offer, 1 singleton, 1 component, 2 player data types, 1 value set, 3 counters"
         );
         let few = summary(json!([
             {"name": "A", "kind": "player_record"},
             {"name": "B", "kind": "player_singleton"},
-            {"name": "C", "kind": "document", "ownable": false, "counters": ["X"]},
+            {"name": "C", "kind": "document", "counters": ["X"]},
         ]));
         assert_eq!(counts(&few), "1 document, 2 player data types, 1 counter");
         assert_eq!(counts(&summary(json!([]))), "");
@@ -253,14 +249,15 @@ mod tests {
     }
 
     #[test]
-    fn differences_name_types_counters_ownership_and_kinds() {
+    fn differences_name_types_counters_and_kinds() {
         let old = summary(json!([
-            {"name": "Banner", "kind": "document", "ownable": false, "counters": ["Pity", "Old"]},
-            {"name": "Currency", "kind": "document", "ownable": false, "counters": []},
-            {"name": "Settings", "kind": "singleton", "ownable": true},
+            {"name": "Banner", "kind": "document", "counters": ["Pity", "Old"]},
+            {"name": "Currency", "kind": "document", "counters": []},
+            {"name": "GemPack", "kind": "document", "counters": []},
+            {"name": "Settings", "kind": "singleton"},
             {"name": "Pulls", "kind": "player_singleton", "counters": ["FreeToday"]},
-            {"name": "Drop", "kind": "document", "ownable": true, "counters": []},
-            {"name": "Shard", "kind": "document", "ownable": true, "counters": ["Count"]},
+            {"name": "Drop", "kind": "document", "counters": []},
+            {"name": "Shard", "kind": "document", "counters": ["Count"]},
         ]));
         let differences = differences(&old, &gacha());
         assert_eq!(
@@ -269,17 +266,17 @@ mod tests {
                 "added": ["Banner.PullsToday", "Progress", "Rarity"],
                 "removed": ["Banner.Old", "Shard"],
                 "changed": [
-                    "Currency is now ownable",
+                    "Currency is now a collectible",
                     "Drop is now a component",
-                    "Settings is no longer ownable",
+                    "GemPack is now an offer",
                 ],
             })
         );
         assert_eq!(
             since(&differences),
             "Since the last generation: added Banner.PullsToday, Progress, Rarity; removed \
-             Banner.Old, Shard; Currency is now ownable, Drop is now a component, Settings is no \
-             longer ownable"
+             Banner.Old, Shard; Currency is now a collectible, Drop is now a component, GemPack \
+             is now an offer"
         );
     }
 

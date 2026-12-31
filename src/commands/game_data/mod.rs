@@ -552,8 +552,8 @@ mod tests {
 
     fn gacha() -> Value {
         json!({ "types": [
-            {"name": "Banner", "kind": "document", "ownable": false, "counters": ["Pity", "PullsToday"]},
-            {"name": "Currency", "kind": "document", "ownable": true, "counters": []},
+            {"name": "Banner", "kind": "document", "counters": ["Pity", "PullsToday"]},
+            {"name": "Currency", "kind": "collectible", "counters": []},
             {"name": "Pulls", "kind": "player_singleton", "counters": ["FreeToday"]},
             {"name": "Drop", "kind": "component"},
             {"name": "Progress", "kind": "player_singleton"},
@@ -972,13 +972,13 @@ mod tests {
     #[tokio::test]
     async fn the_code_says_what_it_holds_and_what_changed_since_the_last_generation() {
         let old = json!({ "types": [
-            {"name": "Banner", "kind": "document", "ownable": false, "counters": ["Pity"]},
-            {"name": "Currency", "kind": "document", "ownable": true, "counters": []},
+            {"name": "Banner", "kind": "document", "counters": ["Pity"]},
+            {"name": "Currency", "kind": "collectible", "counters": []},
             {"name": "Pulls", "kind": "player_singleton", "counters": ["FreeToday"]},
             {"name": "Drop", "kind": "component"},
             {"name": "Progress", "kind": "player_singleton"},
             {"name": "Rarity", "kind": "value_set"},
-            {"name": "Shard", "kind": "document", "ownable": true, "counters": []},
+            {"name": "Shard", "kind": "collectible", "counters": []},
         ]});
         let content = headed(&gacha());
         let server = serving(code(&[("GameData.g.cs", &content)])).await;

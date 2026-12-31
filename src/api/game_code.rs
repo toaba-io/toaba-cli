@@ -167,8 +167,6 @@ pub struct CodeType {
     pub name: String,
     pub kind: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub ownable: Option<bool>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub counters: Option<Vec<String>>,
 }
 

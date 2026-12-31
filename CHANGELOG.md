@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- `toaba game-data generate` counts collectibles and offers, and says when a type becomes one.
+
 ## 0.7.1
 
 - `toaba functions` help and output speak of function invocations.

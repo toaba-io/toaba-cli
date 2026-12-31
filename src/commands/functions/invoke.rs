@@ -287,7 +287,7 @@ mod tests {
         json!({
             "request_id": "r1", "status": 200, "error": null, "duration_ms": 38.2,
             "content_type": "application/json", "body": "{\"level\":4,\"gold\":120}",
-            "state_changed": ["items", "counters"], "idempotency_key": "k1",
+            "state_changed": ["collectibles", "counters"], "idempotency_key": "k1",
             "logs": [{ "time": "2026-12-14T12:04:52.101Z", "level": "information",
                        "message": "pulled unit_017" }],
         })
@@ -572,7 +572,7 @@ mod tests {
                     format!("{at}  level_up           200   38 ms"),
                     format!("{at}  level_up           ›     pulled unit_017"),
                 ],
-                Some(format!("{at}  changed: items, counters")),
+                Some(format!("{at}  changed: collectibles, counters")),
             )
         );
         assert_eq!(
@@ -615,7 +615,7 @@ mod tests {
                 "request_id": "r1", "status": 200, "error": null, "duration_ms": 38.2,
                 "content_type": "application/json",
                 "body": "{\"id\":123456789012345678901234567890,\"a\":1,\"a\":2}",
-                "state_changed": ["items", "counters"], "idempotency_key": "k1",
+                "state_changed": ["collectibles", "counters"], "idempotency_key": "k1",
                 "logs": [{ "time": "2026-12-14T12:04:52.101Z", "level": "information",
                            "message": "pulled unit_017" }],
             })
